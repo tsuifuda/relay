@@ -17,7 +17,7 @@
   <h2 id="enrollment">この端末</h2>
   <button class="primary" id="register" disabled>この端末を登録</button>
   <button id="check" disabled>状態を更新</button>
-  <button class="primary" id="receive" disabled>パスキーで持ち分を受け取る</button>
+  <button class="primary" id="receive" disabled>パスキーでこの端末を使えるようにする</button>
   <details id="registration" hidden><summary>Relay側の登録情報</summary>
     <p>共有サービスへの登録と、Relayでの閲覧許可は別です。Relay管理者が本人の情報を確認して閲覧を許可します。</p>
     <pre id="registrationDetails"></pre>
@@ -26,16 +26,16 @@
 </section>
 <section id="setupSection" hidden aria-labelledby="setup">
   <h2 id="setup">初期設定（共有サービスの運用者向け）</h2>
-  <p>保管庫を初めて作るときだけ使います。端末を失った場合は、初期設定をやり直さず復旧資料を使ってください。</p>
-  <button class="primary" id="makeSetup" disabled>初期設定資料を作る</button>
+  <p>保管庫を初めて作るときだけ使います。端末を失った場合は、新しい保管庫を作らず、バックアップファイルと復旧キーを使ってください。</p>
+  <button class="primary" id="makeSetup" disabled>バックアップと設定ファイルを作る</button>
   <div id="setupDownloads" class="inset" hidden>
     <p><a class="button-link" id="saveRelay">Relay用の設定を保存</a></p>
     <p><a class="button-link" id="saveReference">共有サービス用の公開設定を保存</a></p>
     <p><a class="button-link" id="saveBackup">暗号化バックアップを保存</a></p>
     <label>復旧キー <input id="newKey" readonly autocomplete="off"></label>
     <button id="copyNewKey" disabled>復旧キーをコピー</button>
-    <label><input type="checkbox" id="setupSaved"> 4つの初期設定資料を保存しました。バックアップと復旧キーは別々に保管します</label>
-    <button class="primary" id="saveInitialShare" disabled>パスキーで初回の持ち分を保存</button>
+    <label><input type="checkbox" id="setupSaved"> 各ファイルを保存し、バックアップファイルと復旧キーは別々に保管しました</label>
+    <button class="primary" id="saveInitialShare" disabled>パスキーで初回設定を完了</button>
     <p>復旧キーは暗号化バックアップと別に保管します。RelayにはRelay用の設定だけを渡してください。</p>
   </div>
 </section>
@@ -46,12 +46,11 @@
   <button class="primary" id="send" disabled>パスキーで共有を許可</button>
 </section>
 <section id="recoverSection" hidden aria-labelledby="recover">
-  <h2 id="recover">初回設定済みの資料から端末を復旧</h2>
+  <h2 id="recover">バックアップファイルと復旧キーで端末を復旧</h2>
   <p>暗号化バックアップと、それに対応する復旧キーを使います。復旧キーはサーバーには送られません。</p>
   <label>バックアップ <input type="file" id="backup" accept=".json,application/json"></label>
   <label>復旧キー <input id="recoveryKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-  <button id="checkBackup" disabled>復旧資料を確認</button>
-  <button class="primary" id="recoverOwner" disabled>パスキーでこの端末に保存</button>
+  <button class="primary" id="recoverOwner" disabled>パスキーで復旧</button>
 </section>
 <section id="promotionSection" hidden aria-labelledby="promotion">
   <h2 id="promotion">復旧した端末への切り替え</h2>
@@ -59,5 +58,7 @@
   <pre id="promotionDetails"></pre>
   <p><a class="button-link" id="savePromotion">復旧先の公開情報を保存</a></p>
 </section>
+<footer><a id="backToApp" class="button-link" hidden>アプリに戻る</a>
+<a id="goToManage" href="/manage" class="button-link" hidden>共有サービスの管理者設定</a></footer>
 </main>
 </html>

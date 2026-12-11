@@ -22,7 +22,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
     "-subj", "/CN=localhost", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")], { stdio:"ignore" });
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
-  for(const file of ["0001_device_sharing.sql","0002_management.sql"]){
+  for(const file of ["0001_device_sharing.sql","0002_management.sql","0003_recovery_request.sql"]){
     db.exec(await readFile(new URL("../migrations-sharing/"+file,import.meta.url), "utf8"));
   }
   await buildSharingUI(dir);
@@ -129,8 +129,8 @@ test("sharing management screens set up, revoke and promote a new browser using 
       await browser.press("register",expected);
     }
   }
-  await register(first,"初期設定専用モード");
-  await first.press("makeSetup","初期設定資料を作成しました");
+  await register(first,"別々に保管してください");
+  await first.press("makeSetup","ファイルを保存し");
   await first.downloads(dir);
   await first.js('document.getElementById("saveReference").click();');
   await first.js('document.getElementById("saveBackup").click();');
@@ -148,8 +148,9 @@ test("sharing management screens set up, revoke and promote a new browser using 
   assert.match(key,/^[a-f0-9]{64}$/);
   assert.equal(await first.js('document.getElementById("saveInitialShare").disabled'),true);
   await first.js('document.getElementById("setupSaved").click()');
-  await first.press("saveInitialShare","もう一度ボタン");
-  await first.press("saveInitialShare","初回の持ち分をこの端末に保存しました");
+  const initialAssertions=await first.count();
+  await first.press("saveInitialShare","この端末の初期設定が完了しました。");
+  assert.equal(await first.count(),initialAssertions+1);
   assert.equal(await first.js('document.getElementById("newKey").value'),"");
   const fillFile = (browser,id,value)=>browser.js('(() => { const input=document.getElementById('+JSON.stringify(id)+'); const files=new DataTransfer(); files.items.add(new File(['+
     JSON.stringify(JSON.stringify(value))+'],"file.json",{type:"application/json"})); input.files=files.files; })()');
@@ -171,7 +172,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
   await fillFile(first,"activate-file",files[0]);
   await first.press("activate","反映しました");
   await first.js('location.href="/devices"').catch(()=>{});
-  await first.wait("この端末の持ち分は保存済み");
+  await first.wait("この端末はデータを開く準備ができています");
   const originalRegistration=await first.js('JSON.parse(document.getElementById("registrationDetails").textContent)');
   await fillFile(relayAdmin,"approve-file",originalRegistration);
   await relayAdmin.press("approve","反映しました");
@@ -185,20 +186,35 @@ test("sharing management screens set up, revoke and promote a new browser using 
   const {recovery_device}=db.prepare("SELECT recovery_device FROM sharing_management WHERE slot=1").get();
   const next = await openChrome(t,origin+"/devices?recover=1","この端末を登録してください",flags);
   assert.equal(await next.js("document.title"),"Passkey Vault 共有サービス｜端末の復旧");
-  await register(next,"保存済みの復旧資料");
+  await register(next,"保存したバックアップファイルと復旧キー");
   assert.equal(await next.js('document.getElementById("shareSection").hidden'),true);
-  await next.js('(() => { const input=document.getElementById("backup"); const files=new DataTransfer(); '+
-    'files.items.add(new File(['+JSON.stringify(JSON.stringify(files[1]))+'],"backup.json",{type:"application/json"})); input.files=files.files; '+
-    'document.getElementById("recoveryKey").value='+JSON.stringify(key)+'; })()');
-  await next.press("checkBackup","現世代の復旧資料を確認しました");
-  await next.press("recoverOwner","持ち分をこの端末に復旧しました");
+  const setKey=(browser,value)=>browser.js('(() => { const key=document.getElementById("recoveryKey"); key.value='+
+    JSON.stringify(value)+'; key.dispatchEvent(new Event("input")); })()');
+  const loadBackup=async (file)=>{
+    await fillFile(next,"backup",file);
+    await next.js('document.getElementById("backup").dispatchEvent(new Event("change"))');
+  };
+  assert.equal(await next.js('document.getElementById("recoverOwner").disabled'),true);
+  await setKey(next,key);
+  const startAssertions=await next.count();
+  await loadBackup({...files[1],epoch:2});
+  await next.wait("現在の世代のバックアップファイル");
+  assert.equal(await next.js('document.getElementById("recoverOwner").disabled'),true);
+  assert.equal(await next.count(),startAssertions);
+  await loadBackup(files[1]);
+  for(let i=0;i<60&&await next.js('document.getElementById("recoverOwner").disabled');i++)await delay(20);
+  await next.press("recoverOwner","この端末での復旧が済みました。");
+  assert.equal(await next.count(),startAssertions+1);
+  assert.equal(await next.js('document.getElementById("recoveryKey").value'),"");
   assert.equal(await next.js('document.getElementById("shareSection").hidden'),true);
-  const publicRecovery = await next.js('JSON.parse(document.getElementById("promotionDetails").textContent)');
-  assert.equal(publicRecovery.ownerDevice,recovery_device);
-  await fillFile(first,"promote-file",publicRecovery);
+  assert.equal(await next.js('document.getElementById("promotionSection").hidden'),true);
+  assert.equal(await first.js('document.getElementById("promote").disabled'),true);
+  await first.click("reload");
+  for(let i=0;i<60&&await first.js('document.getElementById("promote").disabled');i++)await delay(20);
+  assert.match(await first.js('document.getElementById("recovery-request").textContent'),/復旧先の申請が届きました/);
   await first.press("promote","反映しました");
   await next.js('location.href="/devices"').catch(()=>{});
-  await next.wait("この端末の持ち分は保存済み");
+  await next.wait("この端末はデータを開く準備ができています");
   assert.equal(await next.js('document.getElementById("shareSection").hidden'),false);
   const recoveredRegistration=await next.js('JSON.parse(document.getElementById("registrationDetails").textContent)');
   await fillFile(relayAdmin,"approve-file",recoveredRegistration);

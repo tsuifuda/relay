@@ -39,7 +39,7 @@
 | 共有 | `/api/sharing/manage/activate` | 所有者が出力した共有サービス用の公開設定 |
 | 共有 | `/api/sharing/manage/revoke` | `{ deviceId }` |
 | 共有 | `/api/sharing/manage/reserve` | `{}`。既存の所有端末は失効済みであること |
-| 共有 | `/api/sharing/manage/promote` | 新端末で復旧した所有者が出力した公開情報 |
+| 共有 | `/api/sharing/manage/promote` | 端末からの復旧申請を管理者が確認した後に `{}`。固定設定から移行するための公開情報入力も受理可能。 |
 | Relay | `/api/threshold/manage/status` | `{}` |
 | Relay | `/api/threshold/manage/install` | 所有者が出力したRelay用の設定。未設定時のみ |
 | Relay | `/api/threshold/devices/approve` | 端末の公開登録情報 |
@@ -48,3 +48,5 @@
 Relay側の管理APIから共有情報を操作することはできません。復旧キーと暗号化バックアップを入力する管理APIはありません。書き込み用の `ThresholdRegistry.configuration()` はサービスバインディング経由で公開設定だけを返し、HTTPからは呼び出せません。
 
 導入アプリとRelayを別オリジンにする場合、アプリのWorkerは、アプリで認証した本人の閲覧リクエストだけをService BindingでRelayへ送れます。アプリのAccess JWTやCookieは送らず、`signApplicationRead` が発行する閲覧専用の短命な署名を使います。署名は本人ID、閲覧ルート、送信する本文、送信元と宛先にひもづきます。Relayには `RELAY_READER_ORIGIN` と署名の公開鍵を `RELAY_READER_PUBLIC_JWK` に指定し、署名用の秘密鍵はアプリ側にだけ置きます。この経路から管理・承認・失効は実行できません。
+
+復旧した端末のブラウザは `/api/sharing/recovery-ready` に、復旧先として予約された端末の署名付き通知を送ります。通知だけでは共有元が変わらず、バックアップ・復旧キー・復号されたデータは送られません。

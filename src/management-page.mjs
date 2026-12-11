@@ -1,9 +1,9 @@
 import { uiTheme } from "./ui-theme.mjs";
-const errors={storage_key_missing:"初回のホスティング設定が必要です。",already_started:"初期設定は開始済みです。",already_active:"この保管庫は設定済みです。",
+const errors={recovery_not_reported:"復旧先端末からの申請をまだ受け取っていません。",storage_key_missing:"初回のホスティング設定が必要です。",already_started:"初期設定は開始済みです。",already_active:"この保管庫は設定済みです。",
  already_configured:"Relayは設定済みです。上書きできません。",invalid_configuration:"Relay用の設定ファイルが正しくありません。",
  configuration_mismatch:"保管庫・世代・所有端末が一致しません。",revoke_owner_first:"まず紛失した所有端末を失効させてください。",
  unknown_recovery_device:"復旧先端末が登録されていません。",device_unavailable:"その端末は失効済みか未登録です。",not_ready:"今の状態ではこの操作はできません。"};
-const page=(title,role)=>'<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><link rel="stylesheet" href="/manage.css"><main data-role="'+role+'"><header class="hero"><p class="eyebrow">管理者コンソール</p><h1>'+title.slice(0,title.indexOf('｜')+1)+'<span class="screen-name">'+title.slice(title.indexOf('｜')+1)+'</span></h1><p>'+
+const page=(title,role,peer)=>'<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><link rel="stylesheet" href="/manage.css"><main data-role="'+role+'"><header class="hero"><p class="eyebrow">管理者コンソール</p><h1>'+title.slice(0,title.indexOf('｜')+1)+'<span class="screen-name">'+title.slice(title.indexOf('｜')+1)+'</span></h1><p>'+
 (role==="sharing"?"端末への共有と、復旧先への切り替えを管理します。":"保管庫の設定、端末登録の承認と失効を行います。閲覧の共有は別の画面で許可します。")+'</p></header>'+
 '<output id="notice" role="status">設定を確認中</output><p class="status" id="summary" role="status" hidden></p>'+
 '<section id="begin-section" hidden><h2>保管庫を作る</h2><p>所有者本人が始める場合は空欄のまま進んでください。他の人が所有者の場合は、その人のAccess本人IDを指定します。</p><label>所有者の本人ID（任意）<input id="owner-subject" autocomplete="off"></label> <button class="primary" id="begin">初期設定を開始</button></section>'+
@@ -13,8 +13,9 @@ const page=(title,role)=>'<!doctype html><html lang="ja"><meta charset="utf-8"><
 '<section id="approve-section" hidden><h2>端末登録を承認</h2><p>先に端末の本人を確認します。この操作では既存データの閲覧権限は渡りません。</p><label>端末の公開登録情報 <input type="file" id="approve-file" accept=".json,application/json"></label> <button class="primary" id="approve">端末を承認</button></section>'+
 '<section id="devices-section" hidden><h2>端末の状態と失効</h2><ul class="device-list" id="device-list"></ul></section>'+
 '<section id="reserve-section" hidden><h2>所有端末をすべて失った場合</h2><p>失くした端末はRelayと共有サービスの両方で失効させます。復旧キーは管理者に渡しません。</p><button class="primary" id="reserve">新しい端末での復旧を許可</button></section>'+
-'<section id="promote-section" hidden><h2>復旧先へ切り替える</h2><p>所有者に<a href="/devices?recover=1">端末の復旧画面</a>を案内し、持ち分を復旧した端末と本人から受け取った公開情報を照合します。</p><label>復旧先の公開情報 <input type="file" id="promote-file" accept=".json,application/json"></label> <button class="primary" id="promote">復旧先に切り替える</button></section>'+
-'<footer><p id="devices-link" hidden><a href="/devices" class="button-link">所有者用の端末管理画面</a></p><button id="reload">状態を更新</button></footer></main><script defer src="/manage.js"></script></html>';
+'<section id="promote-section" hidden><h2>復旧先へ切り替える</h2><p>所有者に<a href="/devices?recover=1">端末の復旧画面</a>を案内し、端末での復旧後、ここに申請が表示されます。本人と端末を確認してから承認してください。</p><p id="recovery-request"></p><button class="primary" id="promote">この復旧先を承認</button></section>'+
+'<footer><p id="devices-link" hidden><a href="/devices" class="button-link">所有者用の端末管理画面</a></p><button id="reload">状態を更新</button>'+ (peer
+?'<a class="button-link" href="'+peer+'">'+(role==="sharing"?"Relayの管理者設定":"共有サービスの管理者設定")+'</a>':"") +'</footer></main><script defer src="/manage.js"></script></html>';
 // Keep browser code out of the Worker bundler. It executes in a different realm.
 const browserAdmin = String.raw`(function browserAdmin(messages){
   const el=id=>document.getElementById(id),sharing=document.querySelector("main").dataset.role==="sharing";
@@ -39,6 +40,10 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     if(info.storageReady){el("storage-key").value="";el("storage-key").hidden=true;}show("approve",!sharing&&info.phase==="active");
     show("devices",!!info.vaultId&&(info.phase==="active"||info.phase==="recovery"));
     show("reserve",sharing&&info.phase==="active");show("promote",sharing&&info.phase==="recovery");
+    el("recovery-request").textContent=info.recoveryReady
+      ?"復旧先の申請が届きました。本人: "+info.ownerSubject+" / 端末: "+info.recoveryDevice
+      :"新しい端末からの申請を待っています。「状態を更新」で確認できます。";
+    el("promote").disabled=!info.recoveryReady;
     el("devices-link").hidden=!sharing||info.phase==="new";
     el("device-list").replaceChildren(...(info.devices??[]).map(row=>{
       const li=document.createElement("li"),b=document.createElement("button");
@@ -87,7 +92,7 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
   };
   const exact=(p,names)=>p&&!Array.isArray(p)&&typeof p==="object"&&Object.keys(p).length===names.length&&
     names.every(x=>Object.hasOwn(p,x));
-  for(const id of ["activate","install","approve","promote"])el(id).onclick=()=>run(async()=>{
+  for(const id of ["activate","install","approve"])el(id).onclick=()=>run(async()=>{
     const input=el(id+"-file"),file=input.files[0];
     if(!file||file.size>4096)throw Error("対応する設定ファイルを選んでください。");
     let p;try{p=JSON.parse(await file.text());}catch{throw Error("JSONファイルを読み込めませんでした。");}
@@ -116,15 +121,31 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     if(!confirm("本人を確認し、失った端末を両サービスで失効させましたか？"))return "";
     await request("reserve");await refresh();return "復旧先の端末で復旧画面を開いてください。";
   },el("reserve"));
+  el("promote").onclick=()=>run(async()=>{
+    if(!info.recoveryReady||!confirm("この復旧先の本人と端末を確認しましたか？"))return "";
+    await request("promote");await refresh();return "反映しました。";
+  },el("promote"));
   el("reload").onclick=()=>run(refresh);
   run(async()=>{await refresh();return "設定を確認しました。";});
 })`;
-export function managementAsset(path,role){
+// The target is administrator-configured. No caller-supplied return URL,
+// credentials, or recovery information is allowed in this navigation.
+export function managementPeerLink(env,role,actor) {
+  const allow=env.MANAGEMENT_CROSS_LINK_SUBJECTS?.split(",").map(value=>value.trim()) ?? [];
+  if (!actor?.canApprove || !allow.includes(actor.subject) || !env.MANAGEMENT_PEER_ORIGIN) return undefined;
+  try {
+    const url=new URL(env.MANAGEMENT_PEER_ORIGIN);
+    if (url.protocol!=="https:" || url.origin!==env.MANAGEMENT_PEER_ORIGIN ||
+      url.origin===(role==="sharing"?env.SHARING_ORIGIN:env.RELAY_ACCESS_ORIGIN)) return undefined;
+    return url.origin+"/manage";
+  } catch{return undefined;}
+}
+export function managementAsset(path,role,peer){
   const headers={"cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer",
     "content-security-policy":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"};
   if(path==="/manage.css")return new Response(uiTheme,{headers:{...headers,"content-type":"text/css; charset=utf-8"}});
   return path==="/manage.js"?new Response(browserAdmin+"("+JSON.stringify(errors)+");",
     {headers:{...headers,"content-type":"text/javascript; charset=utf-8"}})
-    :new Response(page(role==="sharing"?"Passkey Vault 共有サービス｜管理者設定":"Passkey Vault Relay｜管理者設定",role),
+    :new Response(page(role==="sharing"?"Passkey Vault 共有サービス｜管理者設定":"Passkey Vault Relay｜管理者設定",role,peer),
       {headers:{...headers,"content-type":"text/html; charset=utf-8"}});
 }

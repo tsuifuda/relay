@@ -25,7 +25,7 @@ async function database(t,kind,files){
   }}];
 }
 test("separate Access administrators can initialize and recover a vault via management APIs without config redeploy",async t=>{
-  const [sharingSql,SHARING_DB]=await database(t,"sharing",["0001_device_sharing.sql","0002_management.sql"]);
+  const [sharingSql,SHARING_DB]=await database(t,"sharing",["0001_device_sharing.sql","0002_management.sql","0003_recovery_request.sql"]);
   const [relaySql,THRESHOLD_DB]=await database(t,"threshold",["0001_threshold.sql","0002_management.sql"]);
   const issuer="https://separate-admins.cloudflareaccess.com", sOrigin="https://sharing.example.invalid",
     rOrigin="https://relay.example.invalid",sAud="1".repeat(64),rAud="2".repeat(64);
@@ -37,7 +37,9 @@ test("separate Access administrators can initialize and recover a vault via mana
   ].map(x=>token(...x)));
   const sharing=createSharingWorker({resolveKeys:keys}),relay=createThresholdWorker({resolveKeys:keys});
   const sEnv={SHARING_DB,SHARING_ACCESS_TEAM_ORIGIN:issuer,SHARING_ACCESS_AUDIENCE:sAud,SHARING_ORIGIN:sOrigin,
-    SHARING_ADMIN_SUBJECTS:"sharing-admin",ENABLE_SHARING_MANAGEMENT:"1"};
+    SHARING_ADMIN_SUBJECTS:"sharing-admin",ENABLE_SHARING_MANAGEMENT:"1",
+    SHARING_APP_URL:"https://reader.example.invalid/records",MANAGEMENT_PEER_ORIGIN:rOrigin,
+    MANAGEMENT_CROSS_LINK_SUBJECTS:"sharing-admin"};
   const readerKey=await generateKeyPair("ES256");
   const rEnv={THRESHOLD_DB,ACCESS_TEAM_ORIGIN:issuer,ACCESS_AUDIENCE:rAud,RELAY_ACCESS_ORIGIN:rOrigin,
     RELAY_APPROVER_SUBJECTS:"relay-admin",ENABLE_THRESHOLD_MANAGEMENT:"1",ENABLE_THRESHOLD_EXPERIMENT:"1",
@@ -74,6 +76,7 @@ test("separate Access administrators can initialize and recover a vault via mana
   assert.match(relayHtml,/<h1>Passkey Vault Relay｜<span class="screen-name">管理者設定<\/span><\/h1>/);
   assert.match(relayHtml,/Relay設定を反映/);
   const sharingHtml=await(await page("sharing","/manage",sharingAdmin)).text();
+  assert.ok(sharingHtml.includes(rOrigin+"/manage"));
   assert.match(sharingHtml,/<title>Passkey Vault 共有サービス｜管理者設定<\/title>/);
   assert.match(sharingHtml,/<h1>Passkey Vault 共有サービス｜<span class="screen-name">管理者設定<\/span><\/h1>/);
   const script=await page("sharing","/manage.js",sharingAdmin);
@@ -88,6 +91,12 @@ test("separate Access administrators can initialize and recover a vault via mana
   assert.equal(begun.status,201);
   const {vaultId,ownerDevice}=await begun.json();
   assert.equal((await s("manage/begin",sharingAdmin,{})).status,409);
+  const ordinary=await(await s("session",owner)).json();
+  const adminSession=await(await s("session",sharingAdmin)).json();
+  assert.equal(ordinary.canManage,false);
+  assert.equal(ordinary.appUrl,"https://reader.example.invalid/records");
+  assert.equal(adminSession.canManage,true);
+  assert.equal((await page("relay","/manage",sharingOnRelay)).status,403);
   const kit=await createThresholdOwnerSetup(vaultId),{reference}=kit,epoch=1;
   const initial=await createThresholdDeviceProof(),initialReceiver=await createThresholdDeviceProof();
   const exportData={reference,ownerSubject:"owner",ownerDevice,ownerProof:initial.proofKey};
@@ -153,11 +162,20 @@ test("separate Access administrators can initialize and recover a vault via mana
   const rep=await createThresholdDeviceProof(),receiver=await createThresholdDeviceProof();
   const promotion={vaultId,epoch,publicKey:reference.publicKey,ownerSubject:"owner",ownerDevice:recoveryDevice,ownerProof:rep.proofKey};
   assert.equal((await s("manage/promote",sharingAdmin,promotion)).status,409);
+  assert.equal((await s("manage/promote",sharingAdmin)).status,409);
   assert.equal((await s("register",owner,await sign(rep,recoveryDevice,"register",[rep.proofKey,receiver.proofKey]))).status,200);
   assert.equal((await s("targets",owner,await sign(rep,recoveryDevice,"targets"))).status,403);
   assert.equal((await s("manage/promote",relayOnSharing,promotion)).status,403);
+  const ready=await sign(rep,recoveryDevice,"recovery-ready");
+  assert.equal((await s("recovery-ready",relayOnSharing,ready)).status,403);
   await restore();
-  assert.equal((await s("manage/promote",sharingAdmin,promotion)).status,200);
+  assert.equal((await s("recovery-ready",owner,ready)).status,200);
+  assert.equal((await s("recovery-ready",owner,ready)).status,200,"notification can be retried");
+  const readyStatus=await(await s("manage/status",sharingAdmin)).json();
+  assert.equal(readyStatus.recoveryReady,true);
+  assert.equal(readyStatus.ownerDevice,ownerDevice);
+  assert.equal((await s("manage/promote",relayOnSharing)).status,403);
+  assert.equal((await s("manage/promote",sharingAdmin)).status,200);
   assert.equal((await r("devices/approve",relayAdmin,enroll(rep,receiver,recoveryDevice))).status,200);
   assert.equal((await s("targets",owner,await sign(rep,recoveryDevice,"targets"))).status,200);
   assert.equal(await open(rep,recoveryDevice),"架空ログ");

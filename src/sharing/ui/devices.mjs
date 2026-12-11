@@ -16,10 +16,12 @@ if (recoveryMode) {
 }
 let initialKit;
 let initialSaved = false;
+let initialInstall, recoveryInstall, selectedBackup, backupVersion = 0;
 function clearSetup() {
   for (const url of setupUrls.splice(0)) URL.revokeObjectURL(url);
   for (const id of ["saveRelay", "saveReference", "saveBackup"]) byId(id).removeAttribute("href");
   initialKit = undefined;
+  initialInstall = undefined;
   byId("setupSaved").checked = false;
   controls.saveInitialShare.disabled = true;
   byId("newKey").value = "";
@@ -39,17 +41,43 @@ function publicFile(id,filename,details,payload){
   publicUrls.set(id,url);
   const link=byId(id);link.href=url;link.download=filename;
 }
-let identity, device, registerFallback, targets = [], pendingShare, pendingReceive, pendingRecovery, locked = false;
+let identity, device, registerFallback, targets = [], pendingShare, pendingReceive, locked = false;
 function show(message) { status.textContent = message; }
 
 function invalidateShare() {
   pendingShare = undefined;
   controls.send.disabled = true;
 }
-function invalidateRecovery() {
-  pendingRecovery?.close();
-  pendingRecovery = undefined;
-  controls.recoverOwner.disabled = true;
+function updateRecoveryButton() {
+  controls.recoverOwner.disabled = !recoveryInstall || !selectedBackup ||
+    !/^[a-fA-F0-9]{64}$/.test(byId("recoveryKey").value.trim());
+}
+function resetRecovery() {
+  ++backupVersion;
+  recoveryInstall = selectedBackup = undefined;
+  byId("backup").value = "";
+  byId("recoveryKey").value = "";
+  updateRecoveryButton();
+}
+async function readBackupFile() {
+  const version=++backupVersion, input=byId("backup");
+  selectedBackup=undefined;
+  updateRecoveryButton();
+  const file=input.files[0], reference=identity.reference;
+  if(!file)return;
+  if(file.size>2048){show("暗号化バックアップファイルを選んでください。");return;}
+  try{
+    const backup=JSON.parse(await file.text());
+    if(version!==backupVersion)return;
+    if(!reference || backup?.format!=="threshold-offline-device-recovery-v2" || backup.epoch!==reference.epoch || backup.publicShare!==reference.publicShare){
+      show("この保管庫の、現在の世代のバックアップファイルを選んでください。");
+      return;
+    }
+    selectedBackup=backup;
+    updateRecoveryButton();
+  }catch{
+    if(version===backupVersion)show("バックアップファイルを読み込めませんでした。");
+  }
 }
 async function loadSession() {
   const response = await fetch("/api/sharing/session", { method: "POST", credentials: "same-origin",
@@ -62,6 +90,12 @@ async function refresh() {
   if (current.subject !== identity.subject || current.vaultId !== identity.vaultId) throw Error("アカウントが変わりました。開き直してください");
   if (recoveryMode && current.recoveryDevice !== device.deviceId) throw Error("復旧先が変更されました。開き直してください。");
   identity = current;
+  byId("goToManage").hidden = !identity.canManage;
+  const back = byId("backToApp");
+  const app = identity.appUrl && new URL(identity.appUrl);
+  back.hidden = !app || app.protocol !== "https:";
+  if (!back.hidden) back.href = app.href;
+  else back.removeAttribute("href");
   const entry = await devices.getDevice(device);
   controls.check.disabled = false;
   controls.register.disabled = !!entry;
@@ -83,8 +117,8 @@ async function refresh() {
     byId("setupSection").hidden = false;
     const hasShare = await devices.deviceEpoch(device) > 0;
     controls.makeSetup.disabled = hasShare || setupUrls.length > 0;
-    if (hasShare) return "初回の持ち分は保存済みです。運用者が初期設定専用モードを解除してください。";
-    return "初期設定専用モードです。資料を作成し、別々に保存してください。";
+    if (hasShare) return "この端末の初期設定は済んでいます。管理者による有効化を待っています。";
+    return "バックアップファイルと復旧キーを作成し、別々に保管してください。";
   }
   byId("setupSection").hidden = true;
   await client.register(device);
@@ -93,14 +127,23 @@ async function refresh() {
   byId("shareSection").hidden = !isOwner;
   const isCandidate = identity.recoveryDevice === device.deviceId && recoveryMode;
   byId("recoverSection").hidden = !(isOwner || isCandidate) || localEpoch !== 0 || !identity.reference;
-  byId("promotionSection").hidden = !isCandidate || localEpoch !== identity.epoch;
+  byId("promotionSection").hidden = !isCandidate || localEpoch !== identity.epoch || identity.canRequestRecovery;
+  if(isCandidate && localEpoch===identity.epoch && identity.canRequestRecovery) {
+    try { await client.requestRecoveryApproval(device); }
+    catch { return "この端末での復旧は済んでいます。管理者への通知を再試行するには「状態を更新」を押してください。"; }
+  }
   if (!byId("promotionSection").hidden) {
     publicFile("savePromotion","passkey-vault-recovered-owner.json","promotionDetails",{
       vaultId: identity.vaultId, epoch: identity.epoch, publicKey: identity.reference.publicKey,
       ownerSubject: identity.subject, ownerDevice: device.deviceId, ownerProof: entry.proofKey,
     });
   }
-  controls.checkBackup.disabled = byId("recoverSection").hidden;
+  if (!byId("recoverSection").hidden) {
+    recoveryInstall = await devices.prepareOwnerPasskey(device, identity.reference);
+    updateRecoveryButton();
+  } else {
+    resetRecovery();
+  }
   if (isOwner && localEpoch === identity.epoch) {
     targets = await client.listTargets(device);
     byId("targets").replaceChildren(new Option("選択してください", ""), ...targets.map(t =>
@@ -112,24 +155,25 @@ async function refresh() {
     controls.confirm.disabled = true;
   }
   if (isCandidate) return localEpoch === identity.epoch
-    ? "持ち分を復旧しました。運用者による共有元の切り替えを待っています。"
-    : "保存済みの復旧資料を使って持ち分を戻してください。";
+    ? "この端末での復旧が済みました。管理者の確認を待っています。"
+    : "保存したバックアップファイルと復旧キーを使って、この端末を復旧してください。";
   if (!isOwner && localEpoch < identity.epoch) {
     try { pendingReceive = await client.prepareReceive(device, identity.epoch); }
     catch (e) { if (e.status === 403) return "登録済み。共有が届くまでお待ちください。"; throw e; }
     controls.receive.disabled = false;
     return "共有が届きました。この端末のパスキーで受け取ってください。";
   }
-  return localEpoch === identity.epoch ? "この端末の持ち分は保存済みです。" : "共有元端末を設定してください。";
+  return localEpoch === identity.epoch ? "この端末はデータを開く準備ができています。" : "共有元端末を設定してください。";
 }
 const actions = {
   async makeSetup() {
     if (!identity.setupOnly || identity.epoch !== 1 || setupUrls.length) throw Error("新規の初期設定ではありません");
     const metadata = await devices.getDevice(device);
     if (!metadata?.proofKey) throw Error("先にこの端末を登録してください");
-    if (await devices.deviceEpoch(device) !== 0) throw Error("初回の持ち分はすでに保存済みです");
+    if (await devices.deviceEpoch(device) !== 0) throw Error("この端末の初期設定は済んでいます");
     const kit = await createThresholdOwnerSetup(device.vaultId);
-    initialKit = { reference: kit.reference, backup: kit.backup, recoveryKey: kit.recoveryKey };
+    initialInstall = await devices.prepareOwnerPasskey(device, kit.reference);
+    initialKit = { backup: kit.backup, recoveryKey: kit.recoveryKey };
     download("saveRelay", "passkey-vault-relay-setup.json", kit.relaySetup);
     download("saveReference", "passkey-vault-sharing-reference.json", {
       reference: kit.reference, ownerSubject: identity.subject, ownerDevice: device.deviceId, ownerProof: metadata.proofKey,
@@ -139,23 +183,15 @@ const actions = {
     byId("setupDownloads").hidden = false;
     controls.copyNewKey.disabled = false;
     controls.makeSetup.disabled = true;
-    return "初期設定資料を作成しました。保存したら運用者が初期設定専用モードを解除してください。";
+    return "ファイルを保存し、バックアップと復旧キーを別々に保管したことを確認してください。";
   },
   async saveInitialShare() {
     if (!initialKit || initialSaved || !byId("setupSaved").checked) throw Error("バックアップと復旧キーを別々に保存してください");
-    // Prepare offline, then require a fresh click for the passkey ceremony.
-    if (!pendingRecovery) {
-      pendingRecovery = await devices.prepareOwnerInstall(device, initialKit.reference, initialKit.backup, initialKit.recoveryKey);
-      controls.saveInitialShare.textContent = "パスキーで初回設定を完了";
-      return "持ち分を確認しました。もう一度ボタンを押して保存してください。";
-    }
-    const prepared = pendingRecovery;
-    pendingRecovery = undefined;
-    await prepared.install();
+    await initialInstall(initialKit.backup, initialKit.recoveryKey);
     initialSaved = true;
     clearSetup();
     await refresh();
-    return "初回の持ち分をこの端末に保存しました。";
+    return "この端末の初期設定が完了しました。";
   },
   async copyNewKey() {
     const input = byId("newKey");
@@ -198,26 +234,22 @@ const actions = {
     controls.receive.disabled = true;
     const session = await receive();
     session.close();
-    return "持ち分をこの端末に保存しました。";
-  },
-  async checkBackup() {
-    invalidateRecovery();
-    const file = byId("backup").files[0];
-    if (!file || file.size > 2048 || !identity.reference) throw Error("対応するバックアップを選択してください");
-    const key = byId("recoveryKey").value.trim().toLowerCase();
-    byId("recoveryKey").value = "";
-    const backup = JSON.parse(await file.text());
-    pendingRecovery = await devices.prepareOwnerInstall(device, identity.reference, backup, key);
-    controls.recoverOwner.disabled = false;
-    return "現世代の復旧資料を確認しました。パスキーでこの端末に保存してください。";
+    return "この端末で共有データを開けるようになりました。";
   },
   async recoverOwner() {
-    const prepared = pendingRecovery;
-    pendingRecovery = undefined;
-    controls.recoverOwner.disabled = true;
-    await prepared.install();
-    await refresh();
-    return "持ち分をこの端末に復旧しました。";
+    const keyInput=byId("recoveryKey");
+    const key=keyInput.value.trim().toLowerCase();
+    if(!recoveryInstall || !selectedBackup) throw Error("バックアップファイルと復旧キーを指定してください。");
+    try {
+      await recoveryInstall(selectedBackup,key);
+    } catch(error) {
+      if(error.name==="NotAllowedError") throw Error("パスキー認証が完了しませんでした。もう一度試してください。");
+      throw Error("復旧できませんでした。バックアップファイルと対応する復旧キーを確認してください。");
+    } finally {
+      keyInput.value="";
+      updateRecoveryButton();
+    }
+    return refresh();
   },
 };
 for (const [name, button] of Object.entries(controls)) button.addEventListener("click", async () => {
@@ -229,13 +261,12 @@ for (const [name, button] of Object.entries(controls)) button.addEventListener("
 });
 byId("targets").addEventListener("change", invalidateShare);
 byId("setupSaved").addEventListener("change", () => {
-  invalidateRecovery();
-  controls.saveInitialShare.textContent = "パスキーで初回の持ち分を保存";
-  controls.saveInitialShare.disabled = !byId("setupSaved").checked || !initialKit || initialSaved;
+  controls.saveInitialShare.disabled = !byId("setupSaved").checked || !initialInstall || initialSaved;
 });
-for (const name of ["backup", "recoveryKey"]) byId(name).addEventListener("input", invalidateRecovery);
+byId("backup").addEventListener("change", readBackupFile);
+byId("recoveryKey").addEventListener("input", updateRecoveryButton);
 addEventListener("pagehide", () => {
-  invalidateRecovery(); clearSetup();
+  resetRecovery(); clearSetup();
   for (const url of publicUrls.values()) URL.revokeObjectURL(url);
   publicUrls.clear();
 });

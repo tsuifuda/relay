@@ -31,7 +31,7 @@ export async function manageSharing(db, action, body, actor) {
       .bind(cfg.vault_id).all()).results : [];
     return result(200,{ phase:!cfg?"new":!cfg.reference?"setup":cfg.recovery_device?"recovery":"active",
       ...(cfg ? { vaultId:cfg.vault_id, epoch:cfg.epoch, ownerSubject:cfg.owner_subject, ownerDevice:cfg.owner_device,
-        recoveryDevice:cfg.recovery_device, devices } : {} ) });
+        recoveryDevice:cfg.recovery_device, recoveryReady:cfg.recovery_ready===1, devices } : {} ) });
   }
   if (action==="begin" && (fields(body,[])||fields(body,["ownerSubject"]))) {
     if(cfg) return error(409,"already_started");
@@ -60,19 +60,27 @@ export async function manageSharing(db, action, body, actor) {
   if(action==="reserve" && fields(body,[])){
     if(!cfg.reference || cfg.recovery_device)return error(409,"not_ready");
     const d=random("device-");
-    const next=await db.prepare(`UPDATE sharing_management SET recovery_device=?,revision=revision+1,updated_by=?
+    const next=await db.prepare(`UPDATE sharing_management SET recovery_device=?,recovery_ready=0,revision=revision+1,updated_by=?
       WHERE slot=1 AND revision=? AND EXISTS (SELECT 1 FROM sharing_device WHERE vault_id=sharing_management.vault_id
       AND device_id=sharing_management.owner_device AND revoked_at IS NOT NULL) RETURNING recovery_device`)
       .bind(d,actor,cfg.revision).first();
     return next?result(201,{recoveryDevice:d}):error(409,"revoke_owner_first");
   }
-  if(action==="promote" && fields(body,["vaultId","epoch","publicKey","ownerSubject","ownerDevice","ownerProof"])){
+  if(action==="promote" && (fields(body,[])||fields(body,["vaultId","epoch","publicKey","ownerSubject","ownerDevice","ownerProof"]))){
     if(!cfg.reference || !cfg.recovery_device)return error(409,"not_ready");
     const ref=JSON.parse(cfg.reference);
+    if(fields(body,[])){
+      if(cfg.recovery_ready!==1)return error(409,"recovery_not_reported");
+      const candidate=await db.prepare("SELECT proof_key FROM sharing_device WHERE vault_id=? AND device_id=? AND subject=? AND revoked_at IS NULL")
+        .bind(cfg.vault_id,cfg.recovery_device,cfg.owner_subject).first();
+      if(!candidate)return error(409,"unknown_recovery_device");
+      body={vaultId:cfg.vault_id,epoch:cfg.epoch,publicKey:ref.publicKey,ownerSubject:cfg.owner_subject,
+        ownerDevice:cfg.recovery_device,ownerProof:candidate.proof_key};
+    }
     if(body.vaultId!==cfg.vault_id||body.epoch!==cfg.epoch||body.publicKey!==ref.publicKey||
       body.ownerSubject!==cfg.owner_subject||body.ownerDevice!==cfg.recovery_device||body.ownerProof===cfg.owner_proof)return error(400,"configuration_mismatch");
     try{point(body.ownerProof);}catch{return error(400,"invalid_public_key");}
-    const changed=await db.prepare(`UPDATE sharing_management SET owner_device=recovery_device,owner_proof=?,recovery_device=NULL,
+    const changed=await db.prepare(`UPDATE sharing_management SET owner_device=recovery_device,owner_proof=?,recovery_device=NULL,recovery_ready=0,
       revision=revision+1,updated_by=? WHERE slot=1 AND revision=? AND EXISTS (SELECT 1 FROM sharing_device
       WHERE vault_id=sharing_management.vault_id AND device_id=sharing_management.recovery_device
       AND proof_key=? AND subject=sharing_management.owner_subject AND revoked_at IS NULL) RETURNING vault_id`)

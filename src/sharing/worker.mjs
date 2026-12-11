@@ -2,7 +2,7 @@
 // a Relay database, a Relay scalar, a recovery key or a device scalar.
 import { accessConfig, accessIdentity, isSubject } from "../access.mjs";
 import { manageSharing, managedSharingSettings } from "./management.mjs";
-import { managementAsset } from "../management-page.mjs";
+import { managementAsset, managementPeerLink } from "../management-page.mjs";
 import { p256 } from "@noble/curves/nist.js";
 import { hexToBytes } from "@noble/curves/utils.js";
 
@@ -12,7 +12,7 @@ const encoder = new TextEncoder();
 const answer = (status, data) => Response.json(data, { status, headers: {
   "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
 } });
-const actions = new Set(["register", "targets", "share", "delivery"]);
+const actions = new Set(["register", "targets", "share", "delivery", "recovery-ready"]);
 
 function point(value) {
   if (!hex(value, 65) || !value.startsWith("04")) throw Error("Invalid point");
@@ -67,7 +67,7 @@ function settings(env) {
 
 function valid(p, action, config, now) {
   return p?.action === action && p.vaultId === config.vault && p.epoch === config.epoch && id(p.deviceId) &&
-    Array.isArray(p.data) && p.data.length === ({ register: 2, share: 6, targets: 0, delivery: 0 })[action] &&
+    Array.isArray(p.data) && p.data.length === ({ register: 2, share: 6, targets: 0, delivery: 0, "recovery-ready": 0 })[action] &&
     hex(p.nonce, 32) && hex(p.signature, 64) && Number.isSafeInteger(p.expiresAt) &&
     p.expiresAt > now && p.expiresAt <= now + 60;
 }
@@ -86,11 +86,21 @@ const byDevice = (db, vault, device) => db.prepare(`
   FROM sharing_device WHERE vault_id=? AND device_id=?
 `).bind(vault, device).first();
 
+function appLink(value) {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash && url.href === value
+      ? url.href : undefined;
+  } catch { return undefined; }
+}
+const adminSubjects = value => new Set(value?.split(",").map(s=>s.trim()).filter(isSubject) ?? []);
+
 export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.now() / 1000) } = {}) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
-      const action = url.pathname.match(/^\/api\/sharing\/([a-z]+)$/)?.[1];
+      const action = url.pathname.match(/^\/api\/sharing\/([a-z-]+)$/)?.[1];
       const management = env.ENABLE_SHARING_MANAGEMENT === "1";
       const manageAction = management && url.pathname.match(/^\/api\/sharing\/manage\/([a-z]+)$/)?.[1];
       const adminUI = management && request.method === "GET" && ["/manage","/manage.js","/manage.css"].includes(url.pathname);
@@ -107,7 +117,7 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
           const admin = await accessIdentity(request,access,resolveKeys);
           if(!admin?.canApprove)return answer(admin?403:401,{error:"not authorized"});
           if (env.SHARING_OWNER_PROOF || env.SHARING_ACTIVE_REFERENCE) return answer(409,{error:"legacy configuration is active"});
-          if (adminUI) return managementAsset(url.pathname,"sharing");
+          if (adminUI) return managementAsset(url.pathname,"sharing",managementPeerLink(env,"sharing",admin));
           let p;try {p=await boundedJson(request);}catch{return answer(400,{error:"invalid request"});}
           return await manageSharing(env.SHARING_DB,manageAction,p,admin.subject);
         }
@@ -139,7 +149,11 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
             return answer(400, { error: "invalid request" });
           }
           return answer(200, { vaultId: vault, subject: actor.subject, epoch,
-            setupOnly, ...(actor.subject === owner ? { ownerDevice: seed, recoveryDevice, reference } : {}) });
+            setupOnly,
+            canManage: management && adminSubjects(env.SHARING_ADMIN_SUBJECTS).has(actor.subject),
+            canRequestRecovery: management && !!recoveryDevice && actor.subject === owner,
+            appUrl: appLink(env.SHARING_APP_URL),
+            ...(actor.subject === owner ? { ownerDevice: seed, recoveryDevice, reference } : {}) });
         }
         if (setupOnly) return answer(403, { error: "sharing has not been configured" });
         // This operator can remove access; they cannot initiate sharing or
@@ -173,6 +187,15 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
 
         if (!row || row.revoked_at !== null || row.subject !== actor.subject ||
             !await verify(row.proof_key, access.origin, actor.subject, p)) return answer(403, { error: "not authorized" });
+        if (action === "recovery-ready") {
+          if (!management || p.deviceId !== recoveryDevice || actor.subject !== owner) return answer(403, { error: "not authorized" });
+          // This confirms the registered candidate identified itself.
+          // Only the independent administrator can promote it; this is not
+          // a remote proof of possession of a recovery key or plaintext.
+          const updated = await db.prepare("UPDATE sharing_management SET recovery_ready=1 WHERE slot=1 AND vault_id=? AND epoch=? AND recovery_device=? AND owner_subject=? RETURNING recovery_device")
+            .bind(vault,epoch,p.deviceId,actor.subject).first();
+          return updated ? answer(200,{pendingApproval:true}) : answer(409,{error:"recovery changed"});
+        }
         if (action === "delivery") {
           if (p.deviceId === recoveryDevice) return answer(403, { error: "not authorized" });
           // Recheck recipient and source state in the same statement.

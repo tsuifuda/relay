@@ -5,7 +5,7 @@ import { beginBrowserRestore, finishBrowserRestore, listBrowserRestoreCredential
 import { getThresholdDelivery } from "./delivery.mjs";
 import { accessConfig, accessIdentity } from "../access.mjs";
 import { relayManagementEnabled, relayManagedRow, manageRelay, readManagedShare } from "./management.mjs";
-import { managementAsset } from "../management-page.mjs";
+import { managementAsset, managementPeerLink } from "../management-page.mjs";
 import { activeThresholdEpoch, approveThresholdDevice, issueThresholdContribution, pruneThresholdNonces, revokeThresholdDevice } from "./contribution.mjs";
 
 const answer = (status, value) => Response.json(value, { status, headers: {
@@ -64,7 +64,7 @@ export function createThresholdWorker({ resolveKeys } = {}) {
         if (viaGateway && managed) return answer(401,{error:"authentication required"});
         if (adminUI) {
           const admin = await accessIdentity(request,config,resolveKeys);
-          return admin?.canApprove ? managementAsset(url.pathname,"relay") : answer(admin?403:401,{error:"not authorized"});
+          return admin?.canApprove ? managementAsset(url.pathname,"relay",managementPeerLink(env,"relay",admin)) : answer(admin?403:401,{error:"not authorized"});
         }
         if (viaGateway && env.THRESHOLD_STAGING_GATEWAY !== "1") return answer(401, { error: "authentication required" });
         let actor = viaGateway || fromApp ? null : await accessIdentity(request, config, resolveKeys);
