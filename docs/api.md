@@ -46,3 +46,5 @@
 | Relay | `/api/threshold/devices/revoke` | `{ vaultId, deviceId }` |
 
 Relay側の管理APIから共有情報を操作することはできません。復旧キーと暗号化バックアップを入力する管理APIはありません。書き込み用の `ThresholdRegistry.configuration()` はサービスバインディング経由で公開設定だけを返し、HTTPからは呼び出せません。
+
+導入アプリとRelayを別オリジンにする場合、アプリのWorkerは、アプリで認証した本人の閲覧リクエストだけをService BindingでRelayへ送れます。アプリのAccess JWTやCookieは送らず、`signApplicationRead` が発行する閲覧専用の短命な署名を使います。署名は本人ID、閲覧ルート、送信する本文、送信元と宛先にひもづきます。Relayには `RELAY_READER_ORIGIN` と署名の公開鍵を `RELAY_READER_PUBLIC_JWK` に指定し、署名用の秘密鍵はアプリ側にだけ置きます。この経路から管理・承認・失効は実行できません。

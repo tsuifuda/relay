@@ -1,3 +1,4 @@
+import { verifyApplicationRead } from "./read-assertion.mjs";
 import { stagingHeader, stagingIdentity } from "./staging-client-auth.mjs";
 // Separate experimental entry point; not routed by the existing Relay Worker.
 import { beginBrowserRestore, finishBrowserRestore, listBrowserRestoreCredentials } from "./browser-restore.mjs";
@@ -51,10 +52,14 @@ export function createThresholdWorker({ resolveKeys } = {}) {
         return answer(404, { error: "not found" });
       }
       try {
+        // Reader requests carry only a purpose-bound proof from the
+        // application. Never forward its Access session to the Relay.
+        const fromApp = managed && env.RELAY_READER_ORIGIN && url.origin === env.RELAY_READER_ORIGIN;
+        if (fromApp && !(session || contribution)) return answer(403,{error:"not authorized"});
         const config = accessConfig(env);
-        if (url.origin !== config.origin || (!adminUI && request.headers.get("origin") !== config.origin)) {
-          return answer(403, { error: "origin rejected" });
-        }
+        const origin = fromApp ? env.RELAY_READER_ORIGIN : config.origin;
+        if (url.origin !== origin || (!adminUI && request.headers.get("origin") !== origin))
+          return answer(403,{error:"origin rejected"});
         const viaGateway = request.headers.has(stagingHeader);
         if (viaGateway && managed) return answer(401,{error:"authentication required"});
         if (adminUI) {
@@ -62,10 +67,11 @@ export function createThresholdWorker({ resolveKeys } = {}) {
           return admin?.canApprove ? managementAsset(url.pathname,"relay") : answer(admin?403:401,{error:"not authorized"});
         }
         if (viaGateway && env.THRESHOLD_STAGING_GATEWAY !== "1") return answer(401, { error: "authentication required" });
-        let actor = viaGateway ? null : await accessIdentity(request, config, resolveKeys);
-        if (!viaGateway && !actor) return answer(401, { error: "authentication required" });
+        let actor = viaGateway || fromApp ? null : await accessIdentity(request, config, resolveKeys);
+        if (!fromApp && !viaGateway && !actor) return answer(401, { error: "authentication required" });
         let payload;
         try { payload = await boundedBody(request); } catch { return answer(400, { error: "invalid request" }); }
+        if (fromApp) actor = await verifyApplicationRead(request,env,payload);
         if (viaGateway) actor = await stagingIdentity(request, env, config, payload);
         if (!actor) return answer(401, { error: "authentication required" });
         if ((manageAction || approve || revoke) && !actor.canApprove) return answer(403, { error: "not authorized" });

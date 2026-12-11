@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { createSharingWorker } from "../src/sharing/worker.mjs";
+import { signApplicationRead, readAssertionHeader } from "../src/threshold/read-assertion.mjs";
 import { createThresholdWorker } from "../src/threshold/worker.mjs";
 import { registerThresholdRecord } from "../src/threshold/contribution.mjs";
 import { relayManagedRow } from "../src/threshold/management.mjs";
@@ -36,9 +37,10 @@ test("separate Access administrators can initialize and recover a vault via mana
   const sharing=createSharingWorker({resolveKeys:keys}),relay=createThresholdWorker({resolveKeys:keys});
   const sEnv={SHARING_DB,SHARING_ACCESS_TEAM_ORIGIN:issuer,SHARING_ACCESS_AUDIENCE:sAud,SHARING_ORIGIN:sOrigin,
     SHARING_ADMIN_SUBJECTS:"sharing-admin",ENABLE_SHARING_MANAGEMENT:"1"};
+  const readerKey=await generateKeyPair("ES256");
   const rEnv={THRESHOLD_DB,ACCESS_TEAM_ORIGIN:issuer,ACCESS_AUDIENCE:rAud,RELAY_ACCESS_ORIGIN:rOrigin,
     RELAY_APPROVER_SUBJECTS:"relay-admin",ENABLE_THRESHOLD_MANAGEMENT:"1",ENABLE_THRESHOLD_EXPERIMENT:"1",
-    THRESHOLD_MANAGEMENT_KEY:"34".repeat(32)};
+    THRESHOLD_MANAGEMENT_KEY:"34".repeat(32),RELAY_READER_ORIGIN:sOrigin,RELAY_READER_PUBLIC_JWK:JSON.stringify(await exportJWK(readerKey.publicKey))};
   function req(origin,path,subject,body,from=origin){
     return new Request(origin+path,{method:body===undefined?"GET":"POST",
       headers:{origin:from,"content-type":"application/json",...(subject?{"cf-access-jwt-assertion":subject}:{})},
@@ -46,6 +48,13 @@ test("separate Access administrators can initialize and recover a vault via mana
   }
   const s=(path,who=sharingAdmin,body={},from)=>sharing.fetch(req(sOrigin,"/api/sharing/"+path,who,body,from),sEnv);
   const r=(path,who=relayAdmin,body={})=>relay.fetch(req(rOrigin,"/api/threshold/"+path,who,body),rEnv);
+  const rApp=(path,who,body)=>relay.fetch(req(sOrigin,"/api/threshold/"+path,who,body),rEnv);
+  const signedApp=async (operation,subject,body,change=body)=>{
+    const path="/api/threshold/"+operation;
+    const token=await signApplicationRead({key:readerKey.privateKey,issuer:sOrigin,audience:rOrigin,subject,path,body});
+    return relay.fetch(new Request(sOrigin+path,{method:"POST",headers:{
+      origin:sOrigin,"content-type":"application/json",[readAssertionHeader]:token},body:JSON.stringify(change)}),rEnv);
+  };
   const page=(kind,path,who)=>kind==="sharing"?sharing.fetch(req(sOrigin,path,who),sEnv):relay.fetch(req(rOrigin,path,who),rEnv);
   assert.equal((await page("sharing","/manage",null)).status,401);
   assert.equal((await page("sharing","/manage",relayAdmin)).status,401);
@@ -73,6 +82,8 @@ test("separate Access administrators can initialize and recover a vault via mana
   assert.equal((await s("manage/activate",sharingAdmin,{...exportData,recoveryKey:kit.recoveryKey})).status,400);
   assert.equal((await s("manage/activate",relayOnSharing,exportData)).status,403);
   assert.equal((await r("manage/install",sharingOnRelay,kit.relaySetup)).status,403);
+  assert.equal((await rApp("manage/install",sharingAdmin,kit.relaySetup)).status,403);
+  assert.equal((await rApp("devices/approve",sharingAdmin,{})).status,403);
   assert.equal((await r("manage/install",relayAdmin,kit.backup)).status,400);
   assert.equal((await r("manage/install",relayAdmin,{...kit.relaySetup,recoveryKey:kit.recoveryKey})).status,400);
   assert.equal((await r("manage/install",relayAdmin,kit.relaySetup)).status,201);
@@ -111,6 +122,14 @@ test("separate Access administrators can initialize and recover a vault via mana
     return openThresholdRecord(reference.publicKey,recordId,record,browserShare.toString("hex"),(await res.json()).contribution);
   };
   assert.equal(await open(initial,ownerDevice),"架空ログ");
+  assert.equal((await rApp("session",relayAdmin,{})).status,401);
+  assert.equal((await rApp("session",sharingAdmin,{})).status,401);
+  assert.equal((await (await signedApp("session","owner",{})).json()).canApprove,false);
+  assert.equal((await signedApp("session","owner",{},{modified:1})).status,401);
+  const viaApp=await signedApp("contribute","owner",await read(initial,ownerDevice));
+  assert.equal(viaApp.status,200);
+  assert.equal(await openThresholdRecord(reference.publicKey,recordId,record,browserShare.toString("hex"),
+    (await viaApp.json()).contribution),"架空ログ");
   assert.equal((await s("manage/reserve",sharingAdmin)).status,409);
   assert.equal((await r("devices/revoke",relayAdmin,{vaultId,deviceId:ownerDevice})).status,200);
   assert.equal((await s("manage/revoke",sharingAdmin,{deviceId:ownerDevice})).status,200);
