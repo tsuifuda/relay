@@ -8,6 +8,7 @@ const controls = Object.fromEntries([...document.querySelectorAll("button")].map
 const devices = createThresholdBrowserStore();
 const client = createThresholdSharingClient({ devices });
 const setupUrls = [];
+const publicUrls = new Map();
 const recoveryMode = new URLSearchParams(location.search).get("recover") === "1";
 let initialKit;
 let initialSaved = false;
@@ -26,6 +27,13 @@ function download(id, filename, data) {
   setupUrls.push(url);
   byId(id).href = url;
   byId(id).download = filename;
+}
+function publicFile(id,filename,details,payload){
+  byId(details).textContent=JSON.stringify(payload,null,2);
+  if(publicUrls.has(id)) URL.revokeObjectURL(publicUrls.get(id));
+  const url=URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)],{type:"application/json"}));
+  publicUrls.set(id,url);
+  const link=byId(id);link.href=url;link.download=filename;
 }
 let identity, device, registerFallback, targets = [], pendingShare, pendingReceive, pendingRecovery, locked = false;
 function show(message) { status.textContent = message; }
@@ -63,9 +71,10 @@ async function refresh() {
   if (!entry) return "この端末を登録してください。";
   // Proof and receiver keys are public. Never include private keys or PRF data.
   byId("registration").hidden = false;
-  byId("registrationDetails").textContent = JSON.stringify({
-    vaultId: entry.vaultId, deviceId: entry.deviceId, proofKey: entry.proofKey, deliveryKey: entry.deliveryKey,
-  }, null, 2);
+  publicFile("saveRegistration","passkey-vault-device-registration.json","registrationDetails",{
+    vaultId: entry.vaultId, deviceId: entry.deviceId, subject:identity.subject,
+    proofKey: entry.proofKey, deliveryKey: entry.deliveryKey,
+  });
   if (identity.setupOnly) {
     byId("setupSection").hidden = false;
     const hasShare = await devices.deviceEpoch(device) > 0;
@@ -82,10 +91,10 @@ async function refresh() {
   byId("recoverSection").hidden = !(isOwner || isCandidate) || localEpoch !== 0 || !identity.reference;
   byId("promotionSection").hidden = !isCandidate || localEpoch !== identity.epoch;
   if (!byId("promotionSection").hidden) {
-    byId("promotionDetails").textContent = JSON.stringify({
+    publicFile("savePromotion","passkey-vault-recovered-owner.json","promotionDetails",{
       vaultId: identity.vaultId, epoch: identity.epoch, publicKey: identity.reference.publicKey,
       ownerSubject: identity.subject, ownerDevice: device.deviceId, ownerProof: entry.proofKey,
-    }, null, 2);
+    });
   }
   controls.checkBackup.disabled = byId("recoverSection").hidden;
   if (isOwner && localEpoch === identity.epoch) {
@@ -221,7 +230,11 @@ byId("setupSaved").addEventListener("change", () => {
   controls.saveInitialShare.disabled = !byId("setupSaved").checked || !initialKit || initialSaved;
 });
 for (const name of ["backup", "recoveryKey"]) byId(name).addEventListener("input", invalidateRecovery);
-addEventListener("pagehide", () => { invalidateRecovery(); clearSetup(); });
+addEventListener("pagehide", () => {
+  invalidateRecovery(); clearSetup();
+  for (const url of publicUrls.values()) URL.revokeObjectURL(url);
+  publicUrls.clear();
+});
 
 async function start() {
   if (!isSecureContext || !globalThis.PublicKeyCredential) throw Error("HTTPSとパスキーに対応したブラウザが必要です");

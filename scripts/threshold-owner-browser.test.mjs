@@ -11,18 +11,20 @@ import { test } from "node:test";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { buildSharingUI } from "./build-sharing-ui.mjs";
 import { openChrome } from "./helpers/local-chrome.mjs";
-import { activateSharingOwner, promoteSharingOwner } from "./sharing-owner-config.mjs";
+import { createThresholdWorker } from "../src/threshold/worker.mjs";
 import { createSharingWorker } from "../src/sharing/worker.mjs";
 
 const chrome = process.env.THRESHOLD_CHROME_BIN;
-test("production sharing page creates and installs an offline kit and restores it in a fresh browser", { skip: !chrome }, async t => {
+test("sharing management screens set up, revoke and promote a new browser using an offline kit", { skip: !chrome }, async t => {
   const dir = await mkdtemp(join(tmpdir(), "pv-owner-ui-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
     "-subj", "/CN=localhost", "-keyout", join(dir, "key.pem"), "-out", join(dir, "cert.pem")], { stdio:"ignore" });
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());
-  db.exec(await readFile(new URL("../migrations-sharing/0001_device_sharing.sql",import.meta.url), "utf8"));
+  for(const file of ["0001_device_sharing.sql","0002_management.sql"]){
+    db.exec(await readFile(new URL("../migrations-sharing/"+file,import.meta.url), "utf8"));
+  }
   await buildSharingUI(dir);
   const assets = new Map(await Promise.all([
     ["/devices.html","text/html; charset=utf-8"],["/devices.js","text/javascript"],["/devices.css","text/css"],
@@ -37,7 +39,8 @@ test("production sharing page creates and installs an offline kit and restores i
     .setProtectedHeader({kid:"test",alg:"RS256"}).sign(auth.privateKey);
   let origin, env;
   const requests = [];
-  const server = createServer({ key: await readFile(join(dir,"key.pem")), cert: await readFile(join(dir,"cert.pem")) }, async (req,res) => {
+  const tls = { key:await readFile(join(dir,"key.pem")), cert:await readFile(join(dir,"cert.pem")) };
+  const server = createServer(tls, async (req,res) => {
     try {
       const headers = new Headers({ "cf-access-jwt-assertion":token });
       let body;
@@ -61,16 +64,54 @@ test("production sharing page creates and installs an offline kit and restores i
     SHARING_ORIGIN:origin, SHARING_ACCESS_TEAM_ORIGIN:issuer, SHARING_ACCESS_AUDIENCE:audience,
     SHARING_DB: { prepare(sql) { const p=db.prepare(sql); return { bind: (...args) => ({
       first: () => p.get(...args) ?? null, all: () => ({ results:p.all(...args) }),
-    }) }; } },
+    }), first: () => p.get() ?? null }; } },
     SHARING_ASSETS: { fetch(request) {
       const asset = assets.get(new URL(request.url).pathname);
       return asset ? new Response(asset[0],{headers:{"content-type":asset[1]}}) : new Response(null,{status:404});
     } },
   };
-  env = { ...base, SHARING_SETUP_ONLY:"1", SHARING_VAULT_ID:"original-vault", SHARING_EPOCH:"1",
-    SHARING_OWNER_SUBJECT:subject, SHARING_OWNER_DEVICE:"original" };
+  const relayDb = new DatabaseSync(":memory:");
+  t.after(()=>relayDb.close());
+  for(const file of ["0001_threshold.sql","0002_management.sql"]){
+    relayDb.exec(await readFile(new URL("../migrations-threshold/"+file,import.meta.url),"utf8"));
+  }
+  const relayWorker=createThresholdWorker({resolveKeys:createLocalJWKSet({keys:[{...await exportJWK(auth.publicKey),kid:"test",alg:"RS256"}]})});
+  const relayAudience="4".repeat(64);
+  const relayToken=await new SignJWT({type:"app",email:"owner@example.invalid"}).setSubject(subject).setIssuer(issuer)
+    .setAudience(relayAudience).setIssuedAt().setExpirationTime("5m")
+    .setProtectedHeader({kid:"test",alg:"RS256"}).sign(auth.privateKey);
+  let relayOrigin;
+  const relayServer=createServer(tls,async(req,res)=>{
+    try{
+      const body=req.method==="POST"?await (async()=>{
+        const chunks=[];for await(const chunk of req)chunks.push(chunk);return Buffer.concat(chunks);
+      })():undefined;
+      if(body)requests.push(JSON.parse(body));
+      const headers={"cf-access-jwt-assertion":relayToken};
+      if(body){headers.origin=req.headers.origin;headers["content-type"]=req.headers["content-type"];}
+      const out=await relayWorker.fetch(new Request(relayOrigin+req.url,{method:req.method,headers,body}),{
+        THRESHOLD_DB:{prepare(sql){
+          const statement=relayDb.prepare(sql);
+          const run=(...args)=>({first:()=>statement.get(...args)??null,all:()=>({results:statement.all(...args)})});
+          return {...run(),bind:run};
+        }},
+        RELAY_ACCESS_ORIGIN:relayOrigin,ACCESS_TEAM_ORIGIN:issuer,ACCESS_AUDIENCE:relayAudience,
+        RELAY_APPROVER_SUBJECTS:subject,ENABLE_THRESHOLD_EXPERIMENT:"1",ENABLE_THRESHOLD_MANAGEMENT:"1",
+        THRESHOLD_MANAGEMENT_KEY:"f3".repeat(32),
+      });
+      res.writeHead(out.status,Object.fromEntries(out.headers));res.end(Buffer.from(await out.arrayBuffer()));
+    }catch{res.writeHead(500).end();}
+  });
+  relayServer.listen(0,"127.0.0.1");
+  await once(relayServer,"listening");
+  t.after(()=>new Promise(resolve=>{relayServer.close(resolve);relayServer.closeAllConnections();}));
+  relayOrigin="https://localhost:"+relayServer.address().port;
+  env = { ...base, ENABLE_SHARING_MANAGEMENT:"1", SHARING_ADMIN_SUBJECTS:subject };
   const flags = { localTestCertificate:true };
-  const first = await openChrome(t,origin+"/devices","この端末を登録してください",flags);
+  const first = await openChrome(t,origin+"/manage","設定を確認しました",flags);
+  await first.press("begin","初期設定を続けてください");
+  await first.js('location.href="/devices"').catch(()=>{});
+  await first.wait("この端末を登録してください");
   async function register(browser, expected) {
     await browser.press("register",[expected,"もう一度認証"]);
     if ((await browser.js("document.querySelector('output').textContent")).includes("もう一度認証")) {
@@ -82,6 +123,7 @@ test("production sharing page creates and installs an offline kit and restores i
   await first.downloads(dir);
   await first.js('document.getElementById("saveReference").click();');
   await first.js('document.getElementById("saveBackup").click();');
+  await first.js('document.getElementById("saveRelay").click();');
   async function downloaded(name) {
     for(let i=0;i<100;i++) {
       try { return JSON.parse(await readFile(join(dir,name),"utf8")); }
@@ -90,7 +132,7 @@ test("production sharing page creates and installs an offline kit and restores i
     }
     throw Error("Did not download " + name);
   }
-  const files = await Promise.all(["passkey-vault-sharing-reference.json","passkey-vault-encrypted-backup.json"].map(downloaded));
+  const files = await Promise.all(["passkey-vault-sharing-reference.json","passkey-vault-encrypted-backup.json","passkey-vault-relay-setup.json"].map(downloaded));
   const key = await first.js('document.getElementById("newKey").value');
   assert.match(key,/^[a-f0-9]{64}$/);
   assert.equal(await first.js('document.getElementById("saveInitialShare").disabled'),true);
@@ -98,11 +140,36 @@ test("production sharing page creates and installs an offline kit and restores i
   await first.press("saveInitialShare","もう一度ボタン");
   await first.press("saveInitialShare","初回の持ち分をこの端末に保存しました");
   assert.equal(await first.js('document.getElementById("newKey").value'),"");
-  const active = activateSharingOwner(files[0]);
-  env = { ...base, ...active };
-  await first.reload("この端末の持ち分は保存済み");
-  db.prepare("UPDATE sharing_device SET revoked_at=1 WHERE device_id=?").run("original");
-  env = { ...env, SHARING_RECOVERY_DEVICE:"replacement" };
+  const fillFile = (browser,id,value)=>browser.js('(() => { const input=document.getElementById('+JSON.stringify(id)+'); const files=new DataTransfer(); files.items.add(new File(['+
+    JSON.stringify(JSON.stringify(value))+'],"file.json",{type:"application/json"})); input.files=files.files; })()');
+  await first.js('location.href="/manage"').catch(()=>{});
+  await first.wait("設定を確認しました");
+  // Wrong artifacts are rejected before any network call.
+  const requestCount=requests.length;
+  await fillFile(first,"activate-file",files[1]);
+  await first.press("activate","別の種類の資料です");
+  assert.equal(requests.length,requestCount);
+  const relayAdmin=await openChrome(t,relayOrigin+"/manage","設定を確認しました",flags);
+  await fillFile(relayAdmin,"install-file",files[1]);
+  await relayAdmin.press("install","別の種類の資料です");
+  await fillFile(relayAdmin,"install-file",files[2]);
+  await relayAdmin.press("install","反映しました");
+  assert.ok(relayDb.prepare("SELECT sealed_share FROM threshold_management").get()?.sealed_share);
+  await fillFile(first,"activate-file",files[0]);
+  await first.press("activate","反映しました");
+  await first.js('location.href="/devices"').catch(()=>{});
+  await first.wait("この端末の持ち分は保存済み");
+  const originalRegistration=await first.js('JSON.parse(document.getElementById("registrationDetails").textContent)');
+  await fillFile(relayAdmin,"approve-file",originalRegistration);
+  await relayAdmin.press("approve","反映しました");
+  await relayAdmin.js('window.confirm=()=>true; document.querySelector("#device-list button").click();');
+  await relayAdmin.wait("この端末を失効させました");
+  await first.js('location.href="/manage"').catch(()=>{});
+  await first.wait("設定を確認しました");
+  await first.js('window.confirm=()=>true; document.querySelector("#device-list button").click();');
+  await first.wait("この端末を失効させました");
+  await first.press("reserve","復旧先の端末で復旧画面を開いてください");
+  const {recovery_device}=db.prepare("SELECT recovery_device FROM sharing_management WHERE slot=1").get();
   const next = await openChrome(t,origin+"/devices?recover=1","この端末を登録してください",flags);
   await register(next,"保存済みの復旧資料");
   assert.equal(await next.js('document.getElementById("shareSection").hidden'),true);
@@ -113,11 +180,16 @@ test("production sharing page creates and installs an offline kit and restores i
   await next.press("recoverOwner","持ち分をこの端末に復旧しました");
   assert.equal(await next.js('document.getElementById("shareSection").hidden'),true);
   const publicRecovery = await next.js('JSON.parse(document.getElementById("promotionDetails").textContent)');
-  assert.equal(publicRecovery.ownerDevice,"replacement");
-  env = { ...base, ...promoteSharingOwner(env,publicRecovery) };
+  assert.equal(publicRecovery.ownerDevice,recovery_device);
+  await fillFile(first,"promote-file",publicRecovery);
+  await first.press("promote","反映しました");
   await next.js('location.href="/devices"').catch(()=>{});
   await next.wait("この端末の持ち分は保存済み");
   assert.equal(await next.js('document.getElementById("shareSection").hidden'),false);
+  const recoveredRegistration=await next.js('JSON.parse(document.getElementById("registrationDetails").textContent)');
+  await fillFile(relayAdmin,"approve-file",recoveredRegistration);
+  await relayAdmin.press("approve","反映しました");
+  assert.equal(relayDb.prepare("SELECT revoked_at FROM threshold_device WHERE device_id=?").get(recovery_device)?.revoked_at,null);
   const sent = JSON.stringify(requests);
   assert.ok(!sent.includes(key) && !sent.includes(JSON.stringify(files[1])));
 });

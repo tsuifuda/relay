@@ -3,6 +3,8 @@ import { stagingHeader, stagingIdentity } from "./staging-client-auth.mjs";
 import { beginBrowserRestore, finishBrowserRestore, listBrowserRestoreCredentials } from "./browser-restore.mjs";
 import { getThresholdDelivery } from "./delivery.mjs";
 import { accessConfig, accessIdentity } from "../access.mjs";
+import { relayManagementEnabled, relayManagedRow, manageRelay, readManagedShare } from "./management.mjs";
+import { managementAsset } from "../management-page.mjs";
 import { activeThresholdEpoch, approveThresholdDevice, issueThresholdContribution, pruneThresholdNonces, revokeThresholdDevice } from "./contribution.mjs";
 
 const answer = (status, value) => Response.json(value, { status, headers: {
@@ -39,18 +41,26 @@ export function createThresholdWorker({ resolveKeys } = {}) {
       const delivery = url.pathname === "/api/threshold/delivery";
       const contribution = url.pathname === "/api/threshold/contribute";
       const session = url.pathname === "/api/threshold/session";
+      const managed = relayManagementEnabled(env);
+      const adminUI = managed && request.method==="GET" && ["/manage","/manage.js"].includes(url.pathname);
+      const manageAction = managed && url.pathname.match(/^\/api\/threshold\/manage\/([a-z]+)$/)?.[1];
       const approve = url.pathname === "/api/threshold/devices/approve";
       const revoke = url.pathname === "/api/threshold/devices/revoke";
       if (env.ENABLE_THRESHOLD_EXPERIMENT !== "1" ||
-          request.method !== "POST" || !(contribution || session || approve || revoke || delivery || restore)) {
+          (!adminUI && (request.method !== "POST" || !(manageAction || contribution || session || approve || revoke || delivery || restore)))) {
         return answer(404, { error: "not found" });
       }
       try {
         const config = accessConfig(env);
-        if (url.origin !== config.origin || request.headers.get("origin") !== config.origin) {
+        if (url.origin !== config.origin || (!adminUI && request.headers.get("origin") !== config.origin)) {
           return answer(403, { error: "origin rejected" });
         }
         const viaGateway = request.headers.has(stagingHeader);
+        if (viaGateway && managed) return answer(401,{error:"authentication required"});
+        if (adminUI) {
+          const admin = await accessIdentity(request,config,resolveKeys);
+          return admin?.canApprove ? managementAsset(url.pathname,"relay") : answer(admin?403:401,{error:"not authorized"});
+        }
         if (viaGateway && env.THRESHOLD_STAGING_GATEWAY !== "1") return answer(401, { error: "authentication required" });
         let actor = viaGateway ? null : await accessIdentity(request, config, resolveKeys);
         if (!viaGateway && !actor) return answer(401, { error: "authentication required" });
@@ -58,40 +68,44 @@ export function createThresholdWorker({ resolveKeys } = {}) {
         try { payload = await boundedBody(request); } catch { return answer(400, { error: "invalid request" }); }
         if (viaGateway) actor = await stagingIdentity(request, env, config, payload);
         if (!actor) return answer(401, { error: "authentication required" });
-        if ((approve || revoke) && !actor.canApprove) return answer(403, { error: "not authorized" });
+        if ((manageAction || approve || revoke) && !actor.canApprove) return answer(403, { error: "not authorized" });
+        if (manageAction) return await manageRelay(env,manageAction,payload,actor.subject);
+        const installed = managed ? await relayManagedRow(env.THRESHOLD_DB) : null;
+        const vaultId = managed ? installed?.vault_id : env.THRESHOLD_VAULT_ID;
+        if (managed && !vaultId) return answer(409,{error:"relay has not been initialized"});
         if (session) {
           if (!payload || Array.isArray(payload) || typeof payload !== "object" || Object.keys(payload).length) {
             return answer(400, { error: "invalid request" });
           }
-          const { epoch } = await activeThresholdEpoch(env.THRESHOLD_DB, env.THRESHOLD_VAULT_ID);
+          const { epoch } = await activeThresholdEpoch(env.THRESHOLD_DB, vaultId);
           return answer(200, { subject: actor.subject, canApprove: actor.canApprove, epoch });
         }
         const now = Math.floor(Date.now() / 1000);
         if (restore) {
           if (listRestore) return answer(200, { credentials: await listBrowserRestoreCredentials(env.THRESHOLD_DB, {
-            vault: env.THRESHOLD_VAULT_ID, subject: actor.subject,
+            vault: vaultId, subject: actor.subject,
           }) });
           const operation = prepareRestore ? beginBrowserRestore : finishBrowserRestore;
           const result = await operation(env.THRESHOLD_DB, {
-            origin: env.THRESHOLD_RESTORE_ORIGIN ?? config.origin, vault: env.THRESHOLD_VAULT_ID, subject: actor.subject, now, body: payload,
+            origin: env.THRESHOLD_RESTORE_ORIGIN ?? config.origin, vault: vaultId, subject: actor.subject, now, body: payload,
           });
           return result ? answer(200, result) : answer(403, { error: "not authorized" });
         }
         if (delivery) {
-          const packet = await getThresholdDelivery(env.THRESHOLD_DB, payload, actor.subject, env.THRESHOLD_VAULT_ID, now);
+          const packet = await getThresholdDelivery(env.THRESHOLD_DB, payload, actor.subject, vaultId, now);
           return packet ? answer(200, packet) : answer(403, { error: "not authorized" });
         }
         if (approve || revoke) {
           const ok = approve
-            ? await approveThresholdDevice(env.THRESHOLD_DB, payload, env.THRESHOLD_VAULT_ID)
-            : await revokeThresholdDevice(env.THRESHOLD_DB, payload, env.THRESHOLD_VAULT_ID, now);
+            ? await approveThresholdDevice(env.THRESHOLD_DB, payload, vaultId)
+            : await revokeThresholdDevice(env.THRESHOLD_DB, payload, vaultId, now);
           return ok ? answer(200, { ok: true }) : answer(403, { error: "not authorized" });
         }
         const result = await issueThresholdContribution({
           db: env.THRESHOLD_DB, subject: actor.subject, request: payload, now,
           resolveShare: async (vault, epoch) =>
-            vault === env.THRESHOLD_VAULT_ID && epoch === Number(env.THRESHOLD_RELAY_EPOCH ?? 1)
-              ? env.THRESHOLD_RELAY_SHARE : null,
+            vault !== vaultId ? null : managed ? readManagedShare(env,installed,epoch)
+              : epoch === Number(env.THRESHOLD_RELAY_EPOCH ?? 1) ? env.THRESHOLD_RELAY_SHARE : null,
         });
         return result ? answer(200, result) : answer(403, { error: "not authorized" });
       } catch {

@@ -1,6 +1,8 @@
 // Independent origin, credentials and database. Never bind this worker to
 // a Relay database, a Relay scalar, a recovery key or a device scalar.
 import { accessConfig, accessIdentity, isSubject } from "../access.mjs";
+import { manageSharing, managedSharingSettings } from "./management.mjs";
+import { managementAsset } from "../management-page.mjs";
 import { p256 } from "@noble/curves/nist.js";
 import { hexToBytes } from "@noble/curves/utils.js";
 
@@ -89,12 +91,29 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
     async fetch(request, env) {
       const url = new URL(request.url);
       const action = url.pathname.match(/^\/api\/sharing\/([a-z]+)$/)?.[1];
+      const management = env.ENABLE_SHARING_MANAGEMENT === "1";
+      const manageAction = management && url.pathname.match(/^\/api\/sharing\/manage\/([a-z]+)$/)?.[1];
+      const adminUI = management && request.method === "GET" && ["/manage","/manage.js"].includes(url.pathname);
       const ui = request.method === "GET" && ["/devices", "/devices.js", "/devices.css"].includes(url.pathname);
-      if (!ui && (request.method !== "POST" || (!actions.has(action) && action !== "revoke" && action !== "session"))) {
+      if (!adminUI && !manageAction && !ui && (request.method !== "POST" || (!actions.has(action) && action !== "revoke" && action !== "session"))) {
         return answer(404, { error: "not found" });
       }
       try {
-        const config = settings(env);
+        if (adminUI || manageAction) {
+          const access = accessConfig({ ACCESS_TEAM_ORIGIN:env.SHARING_ACCESS_TEAM_ORIGIN,ACCESS_AUDIENCE:env.SHARING_ACCESS_AUDIENCE,
+            RELAY_ACCESS_ORIGIN:env.SHARING_ORIGIN,RELAY_APPROVER_SUBJECTS:env.SHARING_ADMIN_SUBJECTS });
+          if(url.origin!==access.origin || (!adminUI && (request.method!=="POST" || request.headers.get("origin")!==access.origin)))
+            return answer(403,{error:"origin rejected"});
+          const admin = await accessIdentity(request,access,resolveKeys);
+          if(!admin?.canApprove)return answer(admin?403:401,{error:"not authorized"});
+          if (env.SHARING_OWNER_PROOF || env.SHARING_ACTIVE_REFERENCE) return answer(409,{error:"legacy configuration is active"});
+          if (adminUI) return managementAsset(url.pathname,"sharing");
+          let p;try {p=await boundedJson(request);}catch{return answer(400,{error:"invalid request"});}
+          return await manageSharing(env.SHARING_DB,manageAction,p,admin.subject);
+        }
+        const managed = await managedSharingSettings(env);
+        if (!managed) return answer(409,{error:"sharing has not been initialized"});
+        const config = settings(managed);
         const { access, vault, epoch, owner, seed, pinnedProof, reference, setupOnly, recoveryDevice, db } = config;
         if (url.origin !== access.origin || (!ui && request.headers.get("origin") !== access.origin)) {
           return answer(403, { error: "origin rejected" });

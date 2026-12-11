@@ -1,0 +1,106 @@
+const errors={storage_key_missing:"初回のホスティング設定が必要です。",already_started:"初期設定は開始済みです。",already_active:"この保管庫は設定済みです。",
+ already_configured:"Relayは設定済みです。上書きできません。",invalid_configuration:"Relay用の設定ファイルが正しくありません。",
+ configuration_mismatch:"保管庫・世代・所有端末が一致しません。",revoke_owner_first:"まず紛失した所有端末を失効させてください。",
+ unknown_recovery_device:"復旧先端末が登録されていません。",device_unavailable:"その端末は失効済みか未登録です。",not_ready:"今の状態ではこの操作はできません。"};
+const page=(title,role)=>'<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><main data-role="'+role+'"><h1>'+title+'</h1>'+
+'<output id="notice" role="status">設定を確認中</output><p id="summary" role="status"></p>'+
+'<section id="begin-section" hidden><h2>保管庫を作る</h2><p>所有者本人が始める場合は空欄のまま進んでください。他の人が所有者の場合は、その人のAccess本人IDを指定します。</p><label>所有者の本人ID（任意）<input id="owner-subject" autocomplete="off"></label> <button id="begin">初期設定を開始</button></section>'+
+'<section id="activate-section" hidden><h2>共有サービスを有効にする</h2><p>本人確認済みの所有者から受け取った公開設定を選んでください。</p><label>共有サービス用の公開設定 <input type="file" id="activate-file" accept=".json,application/json"></label> <button id="activate">公開設定を反映</button></section>'+
+ '<section id="storage-section" hidden><h2>ホスティング時に一度だけ鍵を設定する</h2><p>導入担当者が、ここで生成した値をCloudflare Workerのシークレット <code>THRESHOLD_MANAGEMENT_KEY</code> に登録します。初期設定後に変更すると保管したRelayの持ち分を開けなくなります。復旧キーとは別です。</p><button id="generate-key">設定用の鍵を生成してコピー</button> <input id="storage-key" hidden readonly autocomplete="off" aria-label="設定用の鍵"></section>'+
+'<section id="install-section" hidden><h2>Relayを有効にする</h2><p>Relay用の設定を選んでください。暗号化バックアップや復旧キーはここで使いません。</p><label>Relay用の設定 <input type="file" id="install-file" accept=".json,application/json"></label> <button id="install">Relay設定を反映</button></section>'+
+'<section id="approve-section" hidden><h2>端末登録を承認</h2><p>先に端末の本人を確認します。この操作では既存データの閲覧権限は渡りません。</p><label>端末の公開登録情報 <input type="file" id="approve-file" accept=".json,application/json"></label> <button id="approve">端末を承認</button></section>'+
+'<section id="devices-section" hidden><h2>端末の状態と失効</h2><ul id="device-list"></ul></section>'+
+'<section id="reserve-section" hidden><h2>所有端末をすべて失った場合</h2><p>失くした端末はRelayと共有サービスの両方で失効させます。復旧キーは管理者に渡しません。</p><button id="reserve">新しい端末での復旧を許可</button></section>'+
+'<section id="promote-section" hidden><h2>復旧先へ切り替える</h2><p>所有者に<a href="/devices?recover=1">端末の復旧画面</a>を案内し、持ち分を復旧した端末と本人から受け取った公開情報を照合します。</p><label>復旧先の公開情報 <input type="file" id="promote-file" accept=".json,application/json"></label> <button id="promote">復旧先に切り替える</button></section>'+
+'<p id="devices-link" hidden><a href="/devices">所有者用の端末管理画面</a></p><button id="reload">状態を更新</button></main><script defer src="/manage.js"></script></html>';
+function browserAdmin(messages){
+  const el=id=>document.getElementById(id),sharing=document.querySelector("main").dataset.role==="sharing";
+  const base=sharing?"/api/sharing/manage/":"/api/threshold/manage/";
+  let busy=false,info;
+  async function request(action,payload={}){
+    const endpoint=!sharing&&["approve","revoke"].includes(action)?"/api/threshold/devices/"+action:base+action;
+    const out=await fetch(endpoint,{method:"POST",redirect:"error",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
+    const body=await out.json();
+    if(!out.ok)throw Error(messages[body.error]||"操作できませんでした（HTTP "+out.status+"）。");
+    return body;
+  }
+  const show=(id,on)=>{el(id+"-section").hidden=!on;};
+  async function refresh(){
+    info=await request("status");
+    const labels={new:"未設定",setup:"初期設定中",active:"運用中",recovery:"新しい端末で復旧中"};
+    el("summary").textContent=labels[info.phase]+(info.vaultId?" / "+info.vaultId+" / 世代 "+info.epoch:"");
+    show("begin",sharing&&info.phase==="new");show("activate",sharing&&info.phase==="setup");
+    show("storage",!sharing&&info.phase==="new"&&!info.storageReady);
+    show("install",!sharing&&info.phase==="new"&&info.storageReady);
+    if(info.storageReady){el("storage-key").value="";el("storage-key").hidden=true;}show("approve",!sharing&&info.phase==="active");
+    show("devices",!!info.vaultId&&(info.phase==="active"||info.phase==="recovery"));
+    show("reserve",sharing&&info.phase==="active");show("promote",sharing&&info.phase==="recovery");
+    el("devices-link").hidden=!sharing||info.phase==="new";
+    el("device-list").replaceChildren(...(info.devices??[]).map(row=>{
+      const li=document.createElement("li"),b=document.createElement("button");
+      li.append(document.createTextNode(row.subject+" / "+row.device_id+" "));
+      if(row.revoked_at!==null){li.append(document.createTextNode("失効済み"));return li;}
+      b.textContent="この端末を失効";
+      b.onclick=()=>run(async()=>{
+        if(!confirm("このサービスで端末 "+row.device_id+" を失効させますか？"))return "";
+        await request("revoke",sharing?{deviceId:row.device_id}:{vaultId:info.vaultId,deviceId:row.device_id});
+        await refresh();return "この端末を失効させました。もう一方のサービスでも失効させてください。";
+      });
+      li.append(b);return li;
+    }));
+  }
+  async function run(operation){
+    if(busy)return;
+    busy=true;el("notice").textContent="";
+    try{el("notice").textContent=(await operation())||"";}catch(e){el("notice").textContent=e.message;}
+    finally{busy=false;}
+  }
+  const allowedFiles={
+    install:["vaultId","epoch","publicKey","relaySecret"],
+    activate:["reference","ownerSubject","ownerDevice","ownerProof"],
+    approve:["vaultId","deviceId","subject","proofKey","deliveryKey"],
+    promote:["vaultId","epoch","publicKey","ownerSubject","ownerDevice","ownerProof"],
+  };
+  const exact=(p,names)=>p&&!Array.isArray(p)&&typeof p==="object"&&Object.keys(p).length===names.length&&
+    names.every(x=>Object.hasOwn(p,x));
+  for(const id of ["activate","install","approve","promote"])el(id).onclick=()=>run(async()=>{
+    const input=el(id+"-file"),file=input.files[0];
+    if(!file||file.size>4096)throw Error("対応する設定ファイルを選んでください。");
+    let p;try{p=JSON.parse(await file.text());}catch{throw Error("JSONファイルを読み込めませんでした。");}
+    if(!exact(p,allowedFiles[id]) || (id==="activate" &&
+      !exact(p.reference,["vaultId","epoch","publicKey","publicShare","relayPublic"]))) {
+      throw Error("別の種類の資料です。復旧資料は送信しません。");
+    }
+    input.value="";
+    await request(id,p);await refresh();return "反映しました。";
+  });
+  el("generate-key").onclick=()=>run(async()=>{
+    if(sharing||info.phase!=="new"||info.storageReady)return "";
+    const bytes=crypto.getRandomValues(new Uint8Array(32));
+    const input=el("storage-key");
+    if (!input.value) input.value=Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
+    bytes.fill(0);
+    try{await navigator.clipboard.writeText(input.value);return "設定用の鍵をコピーしました。";}
+    catch{input.hidden=false;input.select();return "設定用の鍵を手動でコピーしてください。";}
+  });
+  addEventListener("pagehide",()=>{el("storage-key").value="";});
+  el("begin").onclick=()=>run(async()=>{
+    const ownerSubject=el("owner-subject").value.trim();
+    await request("begin",ownerSubject?{ownerSubject}:{});
+    await refresh();return "所有者用の端末管理画面で初期設定を続けてください。";
+  });
+  el("reserve").onclick=()=>run(async()=>{
+    if(!confirm("本人を確認し、失った端末を両サービスで失効させましたか？"))return "";
+    await request("reserve");await refresh();return "復旧先の端末で復旧画面を開いてください。";
+  });
+  el("reload").onclick=()=>run(refresh);
+  run(async()=>{await refresh();return "設定を確認しました。";});
+}
+export function managementAsset(path,role){
+  const headers={"cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer",
+    "content-security-policy":"default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"};
+  return path==="/manage.js"?new Response("("+browserAdmin.toString()+")("+JSON.stringify(errors)+");",
+    {headers:{...headers,"content-type":"text/javascript; charset=utf-8"}})
+    :new Response(page(role==="sharing"?"Passkey Vault 共有管理":"Passkey Vault Relay 管理",role),
+      {headers:{...headers,"content-type":"text/html; charset=utf-8"}});
+}

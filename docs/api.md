@@ -27,3 +27,22 @@
 5. アプリ上でログを表示するとき、秘密鍵を使って `decryptVaultRecord` し、ブラウザに表示。PDFもアプリの扱いです。本人確認とPRFの取得を別々のユーザー操作にするなど、対象ブラウザで試してください。
 
 `401` は未認証、`403` は権限・オリジン・パスキー等の拒否、`409` は招待の段階違い、`400` は入力不正です。失敗時に生の鍵や認証データをログ出力しないでください。Workerは招待・状態・識別子を扱うため、メタデータを秘匿する方式ではありません。
+
+### 閾値版の管理API
+
+新規の管理方式でのみ有効です。両サービスの `/manage` が下記JSON APIを使います。各リクエストは同じサービスのHTTPSオリジンから `POST application/json` とし、Cloudflare Accessが確認した管理者本人の権限で実行します。
+
+| サービス | API | 入力 |
+| --- | --- | --- |
+| 共有 | `/api/sharing/manage/status` | `{}` |
+| 共有 | `/api/sharing/manage/begin` | `{}` または `{ ownerSubject }` |
+| 共有 | `/api/sharing/manage/activate` | 所有者が出力した共有サービス用の公開設定 |
+| 共有 | `/api/sharing/manage/revoke` | `{ deviceId }` |
+| 共有 | `/api/sharing/manage/reserve` | `{}`。既存の所有端末は失効済みであること |
+| 共有 | `/api/sharing/manage/promote` | 新端末で復旧した所有者が出力した公開情報 |
+| Relay | `/api/threshold/manage/status` | `{}` |
+| Relay | `/api/threshold/manage/install` | 所有者が出力したRelay用の設定。未設定時のみ |
+| Relay | `/api/threshold/devices/approve` | 端末の公開登録情報 |
+| Relay | `/api/threshold/devices/revoke` | `{ vaultId, deviceId }` |
+
+Relay側の管理APIから共有情報を操作することはできません。復旧キーと暗号化バックアップを入力する管理APIはありません。書き込み用の `ThresholdRegistry.configuration()` はサービスバインディング経由で公開設定だけを返し、HTTPからは呼び出せません。
