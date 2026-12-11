@@ -17,7 +17,7 @@ const poll = async (predicate, message) => {
 function stopped(child) {
   return new Promise(resolve => { child.once("exit", resolve); child.once("error", resolve); });
 }
-export async function openChrome(t, url, ready = "未登録", { chrome, localTestCertificate = false } = {}) {
+export async function openChrome(t, url, ready = "未登録", { chrome, localTestCertificate = false, statusSelector = "output" } = {}) {
   if (localTestCertificate && !["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw Error("Test certificate requires loopback");
   chrome ??= process.env.THRESHOLD_CHROME_BIN;
   const profile = await mkdtemp(join(tmpdir(), "pv-rotation-"));
@@ -57,7 +57,7 @@ export async function openChrome(t, url, ready = "未登録", { chrome, localTes
   const wait = async text => {
     let status;
     await poll(async () => {
-      try { status = await js("document.querySelector('output')?.textContent"); }
+      try { status = await js("Array.from(document.querySelectorAll("+JSON.stringify(statusSelector)+")).filter(e=>!e.hidden).map(e=>e.textContent).join(' / ')"); }
       catch { return false; }
       return (Array.isArray(text) ? text : [text]).some(part => status?.includes(part));
     }, "Expected: " + text).catch(() => { throw Error("Expected " + text + ", saw " + status); });

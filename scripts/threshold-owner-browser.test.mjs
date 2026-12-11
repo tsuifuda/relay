@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { buildSharingUI } from "./build-sharing-ui.mjs";
 import { openChrome } from "./helpers/local-chrome.mjs";
-import { submitEnrollment } from "../src/threshold/enrollment.mjs";
+import { enrollmentRecipients, enrollmentStatus, submitEnrollment } from "../src/threshold/enrollment.mjs";
 import { relayManagedRow } from "../src/threshold/management.mjs";
 import { createThresholdWorker } from "../src/threshold/worker.mjs";
 import { createSharingWorker } from "../src/sharing/worker.mjs";
@@ -39,12 +39,19 @@ test("sharing management screens set up, revoke and promote a new browser using 
   const token = await new SignJWT({type:"app", email:"owner@example.invalid"}).setSubject(subject)
     .setIssuer(issuer).setAudience(audience).setIssuedAt().setExpirationTime("5m")
     .setProtectedHeader({kid:"test",alg:"RS256"}).sign(auth.privateKey);
+  const readerToken = await new SignJWT({type:"app",email:"reader@example.invalid"}).setSubject("reader")
+    .setIssuer(issuer).setAudience(audience).setIssuedAt().setExpirationTime("5m")
+    .setProtectedHeader({kid:"test",alg:"RS256"}).sign(auth.privateKey);
   let origin, env;
   const requests = [];
   const tls = { key:await readFile(join(dir,"key.pem")), cert:await readFile(join(dir,"cert.pem")) };
   const server = createServer(tls, async (req,res) => {
     try {
-      const headers = new Headers({ "cf-access-jwt-assertion":token });
+      if(req.url==="/test-reader"){
+        res.writeHead(303,{"Set-Cookie":"test-reader=1; Secure; HttpOnly; SameSite=Strict; Path=/",Location:"/devices"}).end();
+        return;
+      }
+      const headers = new Headers({ "cf-access-jwt-assertion":req.headers.cookie?.includes("test-reader=1")?readerToken:token });
       let body;
       if (req.method === "POST") {
         headers.set("origin", req.headers.origin);
@@ -74,7 +81,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
   };
   const relayDb = new DatabaseSync(":memory:");
   t.after(()=>relayDb.close());
-  for(const file of ["0001_threshold.sql","0002_management.sql","0003_enrollment_requests.sql"]){
+  for(const file of ["0001_threshold.sql","0002_management.sql","0003_enrollment_requests.sql","0004_device_enrollment_identity.sql"]){
     relayDb.exec(await readFile(new URL("../migrations-threshold/"+file,import.meta.url),"utf8"));
   }
   const relayBinding={prepare(sql){
@@ -110,12 +117,12 @@ test("sharing management screens set up, revoke and promote a new browser using 
   t.after(()=>new Promise(resolve=>{relayServer.close(resolve);relayServer.closeAllConnections();}));
   relayOrigin="https://localhost:"+relayServer.address().port;
   env = { ...base, ENABLE_SHARING_MANAGEMENT:"1", SHARING_ADMIN_SUBJECTS:subject,
-    RELAY_ENROLLMENT:{async submit({subject,email,request}){
+    RELAY_ENROLLMENT:{async recipients(vault,ids){return enrollmentRecipients(relayBinding,vault,ids);},async status(vault,device){return enrollmentStatus(relayBinding,vault,device,Math.floor(Date.now()/1000));},async submit({subject,email,request}){
       return submitEnrollment(relayBinding,{origin,vault:(await relayManagedRow(relayBinding))?.vault_id,subject,email,request,
         now:Math.floor(Date.now()/1000)});
     }} };
-  const flags = { localTestCertificate:true };
-  const first = await openChrome(t,origin+"/manage","設定を確認しました",flags);
+  const flags = { localTestCertificate:true, statusSelector:"output,#summary,#relayState,#targetStatus" };
+  const first = await openChrome(t,origin+"/manage","未設定",flags);
   async function layout(browser,name,width,height){
     await browser.viewport(width,height);
     assert.equal(await browser.js("document.documentElement.scrollWidth===window.innerWidth"),true);
@@ -162,14 +169,14 @@ test("sharing management screens set up, revoke and promote a new browser using 
   const fillFile = (browser,id,value)=>browser.js('(() => { const input=document.getElementById('+JSON.stringify(id)+'); const files=new DataTransfer(); files.items.add(new File(['+
     JSON.stringify(JSON.stringify(value))+'],"file.json",{type:"application/json"})); input.files=files.files; })()');
   await first.js('location.href="/manage"').catch(()=>{});
-  await first.wait("設定を確認しました");
+  await first.wait("初期設定中");
   // Wrong artifacts are rejected before any network call.
   const requestCount=requests.length;
   await fillFile(first,"activate-file",files[1]);
   await first.press("activate","別の種類の資料です");
   assert.equal(await first.js("document.getElementById('notice').parentElement.id"),"activate-section");
   assert.equal(requests.length,requestCount);
-  const relayAdmin=await openChrome(t,relayOrigin+"/manage","設定を確認しました",flags);
+  const relayAdmin=await openChrome(t,relayOrigin+"/manage","未設定",flags);
   await layout(relayAdmin,"relay-manager-phone",390,844);
   await fillFile(relayAdmin,"install-file",files[1]);
   await relayAdmin.press("install","別の種類の資料です");
@@ -179,26 +186,56 @@ test("sharing management screens set up, revoke and promote a new browser using 
   await fillFile(first,"activate-file",files[0]);
   await first.press("activate","反映しました");
   await first.js('location.href="/devices"').catch(()=>{});
-  await first.wait("この端末はデータを開く準備ができています");
-  async function approveFromList(browser){
+  await first.wait("まずこの端末の登録を申請");
+  async function approveFromList(browser,email="owner@example.invalid"){
     assert.equal(await browser.js('document.getElementById("registration").hidden'),true);
-    await browser.press("sendRelayRequest","Relay管理者の承認を待っています");
+    await browser.press("sendRelayRequest","申請済み。管理者の承認を待っています");
+    assert.equal(await browser.js('document.getElementById("sendRelayRequest").hidden'),true);
+    await browser.js('location.reload()').catch(()=>{});
+    await browser.wait("申請済み。管理者の承認を待っています");
+    assert.equal(await browser.js('document.getElementById("sendRelayRequest").hidden'),true);
     const code=await browser.js('document.getElementById("relayRequestCode").textContent');
     assert.match(code,/^[0-9A-F]{4}(?:-[0-9A-F]{4}){2}$/);
     await relayAdmin.click("reload");
     for(let i=0;i<100&&!await relayAdmin.js('!!document.querySelector("#enrollment-list button")');i++)await delay(20);
     assert.ok(await relayAdmin.js('document.querySelector("#enrollment-list").textContent.includes('+JSON.stringify(code)+')'));
-    assert.ok(await relayAdmin.js('document.querySelector("#enrollment-list").textContent.includes("owner@example.invalid")'));
+    assert.ok(await relayAdmin.js('document.querySelector("#enrollment-list").textContent.includes('+JSON.stringify(email)+')'));
     assert.equal(await relayAdmin.js('document.getElementById("approve-section").hidden'),true);
     await relayAdmin.js('window.confirm=()=>true; document.querySelector("#enrollment-list button.primary").click();');
     await relayAdmin.wait("端末登録を承認しました。閲覧の共有許可は別です。");
+    assert.ok(await relayAdmin.js('document.querySelector("#device-list").textContent.includes('+JSON.stringify(code)+')'));
+    assert.ok(await relayAdmin.js('document.querySelector("#device-list").textContent.includes('+JSON.stringify(email)+')'));
   }
   await approveFromList(first);
-  await relayAdmin.js('window.confirm=()=>true; document.querySelector("#device-list button").click();');
+  await first.press("check","この端末はデータを開く準備ができています");
+  assert.equal(await first.js('document.getElementById("sendRelayRequest").hidden'),true);
+  const reader=await openChrome(t,origin+"/test-reader","この端末を登録してください",flags);
+  await register(reader,"まずこの端末の登録を申請");
+  await reader.wait("まずこの端末の登録を申請");
+  await first.press("check","この端末はデータを開く準備ができています");
+  assert.equal(await first.js("document.querySelectorAll('#targetList input').length"),0);
+  await approveFromList(reader,"reader@example.invalid");
+  await reader.press("check","データの閲覧が許可されるまで");
+  assert.equal(await reader.js('document.getElementById("receive").hidden'),true);
+  const readerCode=await reader.js('document.getElementById("relayRequestCode").textContent');
+  await first.press("check","この端末はデータを開く準備ができています");
+  assert.match(await first.js('document.getElementById("targetList").textContent'),/reader@example.invalid/);
+  assert.ok(await first.js('document.getElementById("targetList").textContent.includes('+JSON.stringify(readerCode)+')'));
+  assert.equal(await first.js('document.getElementById("confirm")'),null);
+  await first.js('document.querySelector("#targetList input").click()');
+  await first.wait("照合コードと見比べてください");
+  const beforeShare=await first.count();
+  await first.press("send","選んだ端末に共有しました。");
+  assert.equal(await first.count(),beforeShare+1);
+  await reader.press("check","この端末での閲覧が許可されました");
+  await reader.press("receive","閲覧設定が完了しました。この端末で暗号化されたデータを開けます。");
+  await reader.press("check","この端末はデータを開く準備ができています");
+  assert.equal(await reader.js('document.getElementById("receive").hidden'),true);
+  await relayAdmin.js('window.confirm=()=>true; [...document.querySelectorAll("#device-list li")].find(x=>x.textContent.includes("owner@example.invalid")||x.textContent.startsWith("owner /")).querySelector("button").click();');
   await relayAdmin.wait("この端末を失効させました");
   await first.js('location.href="/manage"').catch(()=>{});
-  await first.wait("設定を確認しました");
-  await first.js('window.confirm=()=>true; document.querySelector("#device-list button").click();');
+  await first.wait("運用中");
+  await first.js('window.confirm=()=>true; [...document.querySelectorAll("#device-list li")].find(x=>x.textContent.includes("owner@example.invalid")||x.textContent.startsWith("owner /")).querySelector("button").click();');
   await first.wait("この端末を失効させました");
   await first.press("reserve","復旧先の端末で復旧画面を開いてください");
   const {recovery_device}=db.prepare("SELECT recovery_device FROM sharing_management WHERE slot=1").get();
@@ -232,7 +269,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
   assert.match(await first.js('document.getElementById("recovery-request").textContent'),/復旧先の申請が届きました/);
   await first.press("promote","反映しました");
   await next.js('location.href="/devices"').catch(()=>{});
-  await next.wait("この端末はデータを開く準備ができています");
+  await next.wait("まずこの端末の登録を申請");
   assert.equal(await next.js('document.getElementById("shareSection").hidden'),false);
   await approveFromList(next);
   assert.equal(relayDb.prepare("SELECT revoked_at FROM threshold_device WHERE device_id=?").get(recovery_device)?.revoked_at,null);

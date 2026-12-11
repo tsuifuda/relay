@@ -17,15 +17,14 @@
   <h2 id="enrollment">この端末</h2>
   <button class="primary" id="register" disabled>この端末を登録</button>
   <button id="check" disabled>状態を更新</button>
-  <button class="primary" id="receive" disabled>パスキーでこの端末を使えるようにする</button>
+  <button class="primary" id="receive" hidden disabled>閲覧設定を完了</button>
   <div id="relayRequest" class="inset" hidden>
-    <h3>データを開く端末として申請</h3>
-    <p>管理者から照合を求められたら、この端末に表示されるコードを伝えてください。復旧キーではありません。</p>
     <p>照合コード：<strong class="mono" id="relayRequestCode"></strong></p>
-    <button class="primary" id="sendRelayRequest" disabled>Relayに端末登録を申請</button>
+    <p id="relayState" aria-live="polite"></p>
+    <button class="primary" id="sendRelayRequest" hidden disabled>端末登録を申請</button>
   </div>
   <details id="registration" hidden><summary>Relay側の登録情報</summary>
-    <p>共有サービスへの登録と、Relayでの閲覧許可は別です。Relay管理者が本人の情報を確認して閲覧を許可します。</p>
+    <p>Relay管理者が端末の登録を承認します。データの閲覧許可は別です。</p>
     <pre id="registrationDetails"></pre>
     <p><a class="button-link" id="saveRegistration">端末の公開登録情報を保存</a></p>
   </details>
@@ -47,9 +46,10 @@
 </section>
 <section id="shareSection" hidden aria-labelledby="share">
   <h2 id="share">新しい端末への共有</h2>
-  <label>共有先 <select id="targets" disabled></select></label>
-  <button id="confirm" disabled>共有先を確認</button>
-  <button class="primary" id="send" disabled>パスキーで共有を許可</button>
+  <fieldset id="targets"><legend>共有待ちの端末</legend><div id="targetList"></div></fieldset>
+  <p id="noTargets" hidden>共有待ちの端末はありません。</p>
+  <p id="targetStatus" aria-live="polite"></p>
+  <button class="primary" id="send" hidden disabled>この端末に共有</button>
 </section>
 <section id="recoverSection" hidden aria-labelledby="recover">
   <h2 id="recover">バックアップファイルと復旧キーで端末を復旧</h2>

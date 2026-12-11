@@ -16,7 +16,7 @@ function point(value) {
   if (!hex(value,65) || !value.startsWith("04")) throw Error("Invalid point");
   return p256.Point.fromBytes(hexToBytes(value)).toBytes(false);
 }
-async function codeFor(proof) {
+export async function codeFor(proof) {
   const digest = bytesToHex(new Uint8Array(await crypto.subtle.digest("SHA-256",point(proof))));
   return digest.slice(0,12).match(/.{4}/g).join("-").toUpperCase();
 }
@@ -57,6 +57,8 @@ export async function submitEnrollment(db,{origin,vault,subject,email,request,no
     : {status:403,error:"device_unavailable"};
 
   await pruneEnrollmentRequests(db,now);
+  await db.prepare("DELETE FROM threshold_enrollment_request WHERE vault_id=? AND device_id=? AND epoch<?")
+    .bind(vault,p.deviceId,p.epoch).run();
   const existing=await db.prepare(`SELECT subject, proof_key, delivery_key, nonce, rejected_at
     FROM threshold_enrollment_request WHERE vault_id=? AND device_id=?`).bind(vault,p.deviceId).first();
   if(existing){
@@ -76,6 +78,28 @@ export async function submitEnrollment(db,{origin,vault,subject,email,request,no
     .bind(crypto.randomUUID(),vault,p.epoch,p.deviceId,subject,email,proof,delivery,p.nonce,now,now+ttl,
       vault,p.deviceId,vault,p.epoch,vault,subject,now-windowSeconds,maxPerSubject,vault,now,maxPending).first();
   return stored ? {status:201,state:"pending"} : {status:429,error:"enrollment_limited"};
+}
+
+// These reads are only available to the private sharing Worker binding.
+export async function enrollmentStatus(db,vault,{deviceId,subject,proofKey,recipientPublic},now) {
+  if (!id(vault)||!id(deviceId)||!isSubject(subject)||!hex(proofKey,65)||!hex(recipientPublic,65)) return "unavailable";
+  const registered=await db.prepare("SELECT subject,proof_key,delivery_key,revoked_at FROM threshold_device WHERE vault_id=? AND device_id=?")
+    .bind(vault,deviceId).first();
+  if(registered) return registered.subject===subject&&registered.proof_key===proofKey&&registered.delivery_key===recipientPublic&&
+    registered.revoked_at===null?"approved":"unavailable";
+  const pending=await db.prepare(`SELECT subject,proof_key,delivery_key,rejected_at FROM threshold_enrollment_request
+    WHERE vault_id=? AND device_id=? AND expires_at>? AND (rejected_at IS NULL OR rejected_at>?)
+    AND epoch=COALESCE((SELECT epoch FROM threshold_vault_epoch WHERE vault_id=?),1)`)
+    .bind(vault,deviceId,now,now-windowSeconds,vault).first();
+  if(!pending)return "not_requested";
+  return pending.subject===subject&&pending.proof_key===proofKey&&pending.delivery_key===recipientPublic
+    ? pending.rejected_at===null?"pending":"rejected" : "unavailable";
+}
+export async function enrollmentRecipients(db,vault,ids){
+  if(!id(vault)||!Array.isArray(ids)||ids.length>50||!ids.every(id)||!ids.length)return [];
+  const {results}=await db.prepare(`SELECT device_id,subject,proof_key,delivery_key,enrollment_email FROM threshold_device
+    WHERE vault_id=? AND revoked_at IS NULL AND device_id IN (${ids.map(()=>"?").join(",")})`).bind(vault,...ids).all();
+  return results;
 }
 
 export async function pendingEnrollments(db,vault,now) {
@@ -99,8 +123,8 @@ export async function decideEnrollment(db,action,vault,requestId,now,code) {
   const row=await db.prepare("SELECT proof_key FROM threshold_enrollment_request WHERE id=? AND vault_id=?")
     .bind(requestId,vault).first();
   if (!row || await codeFor(row.proof_key)!==code)return false;
-  return !!await db.prepare(`INSERT INTO threshold_device(vault_id,device_id,subject,proof_key,delivery_key)
-    SELECT vault_id,device_id,subject,proof_key,delivery_key FROM threshold_enrollment_request
+  return !!await db.prepare(`INSERT INTO threshold_device(vault_id,device_id,subject,proof_key,delivery_key,enrollment_email)
+    SELECT vault_id,device_id,subject,proof_key,delivery_key,email FROM threshold_enrollment_request
     WHERE id=? AND vault_id=? AND proof_key=? AND expires_at>? AND rejected_at IS NULL
       AND epoch=COALESCE((SELECT epoch FROM threshold_vault_epoch WHERE vault_id=?),1)
     ON CONFLICT DO NOTHING RETURNING device_id`).bind(requestId,vault,row.proof_key,now,vault).first();

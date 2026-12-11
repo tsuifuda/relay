@@ -3,3 +3,9 @@
 #status { margin-block:1rem; }
 #setupDownloads p:has(a) { margin:.4rem 0; }
 #newKey, #recoveryKey { font-family:ui-monospace, SFMono-Regular, monospace; }
+
+#targets { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+#targets legend { font-weight: 650; margin-bottom: .35rem; }
+.target-card { display:flex; gap:.65rem; align-items:center; overflow-wrap:anywhere; cursor:pointer; }
+.target-card input { flex:none; width:auto; margin:0; }
+.target-card input[type="radio"] { inline-size:1.1rem; block-size:1.1rem; min-block-size:0; padding:0; }

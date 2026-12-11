@@ -41,12 +41,56 @@ function publicFile(id,filename,details,payload){
   publicUrls.set(id,url);
   const link=byId(id);link.href=url;link.download=filename;
 }
-let identity, device, registerFallback, targets = [], pendingShare, pendingReceive, locked = false;
+let identity, device, registerFallback, pendingShare, pendingReceive, locked = false, selectionVersion=0;
+const enrollmentMessages={not_requested:"データを読むには、まずこの端末の登録を申請してください。",
+  pending:"申請済み。管理者の承認を待っています。",approved:"端末登録済み。",
+  rejected:"申請は却下されました。管理者に確認してください。",unavailable:"この端末の登録を確認できません。管理者に確認してください。"};
+function setEnrollment(state){
+  byId("relayState").textContent=enrollmentMessages[state]??enrollmentMessages.unavailable;
+  controls.sendRelayRequest.hidden=state!=="not_requested";
+  controls.sendRelayRequest.disabled=controls.sendRelayRequest.hidden;
+}
+async function renderTargets(targets){
+  const list=byId("targetList");
+  list.replaceChildren();
+  byId("noTargets").hidden=targets.length!==0;
+  byId("targets").hidden=targets.length===0;
+  for(const target of targets){
+    const code=await relayEnrollmentCode(target.proofKey);
+    const card=document.createElement("label");
+    card.className="inset target-card";
+    const radio=document.createElement("input");
+    radio.type="radio"; radio.name="sharing-target"; radio.value=target.deviceId;
+    const info=document.createElement("span");
+    info.textContent=(target.email??("利用者ID: "+target.subject))+" / 照合コード: "+code;
+    card.append(radio,info); list.append(card);
+    radio.addEventListener("change",async()=>{
+      invalidateShare();
+      if(!radio.checked)return;
+      const version=selectionVersion;
+      const note=byId("targetStatus");
+      note.textContent="共有先を確認中…";
+      try{
+        const permit=await client.prepareSend(device,target);
+        if(version!==selectionVersion||!radio.checked)return;
+        pendingShare=permit;
+        note.textContent="共有先: "+info.textContent+"。端末に表示されている照合コードと見比べてください。";
+        controls.send.hidden=false; controls.send.disabled=false;
+      }catch{
+        if(version===selectionVersion)note.textContent="共有先を確認できません。状態を更新してください。";
+      }
+    });
+  }
+}
 function show(message) { status.textContent = message; }
 
 function invalidateShare() {
+  selectionVersion++;
   pendingShare = undefined;
   controls.send.disabled = true;
+  controls.send.hidden = true;
+  byId("targetStatus").textContent="";
+
 }
 function updateRecoveryButton() {
   controls.recoverOwner.disabled = !recoveryInstall || !selectedBackup ||
@@ -99,7 +143,9 @@ async function refresh() {
   const entry = await devices.getDevice(device);
   controls.check.disabled = false;
   controls.register.disabled = !!entry;
+  controls.register.hidden = !!entry;
   controls.receive.disabled = true;
+  controls.receive.hidden = true;
   pendingReceive = undefined;
   invalidateShare();
   if (identity.setupOnly && !identity.ownerDevice) {
@@ -115,6 +161,7 @@ async function refresh() {
   });
   byId("relayRequest").hidden = true;
   controls.sendRelayRequest.disabled = true;
+  controls.sendRelayRequest.hidden = true;
   if (identity.setupOnly) {
     byId("setupSection").hidden = false;
     const hasShare = await devices.deviceEpoch(device) > 0;
@@ -128,10 +175,12 @@ async function refresh() {
   const isOwner = identity.ownerDevice === device.deviceId;
   byId("shareSection").hidden = !isOwner;
   const isCandidate = identity.recoveryDevice === device.deviceId && recoveryMode;
+  let relayState;
   if(identity.relayEnrollment && (!isCandidate || localEpoch===identity.epoch)){
     byId("relayRequestCode").textContent = await relayEnrollmentCode(entry.proofKey);
     byId("relayRequest").hidden = false;
-    controls.sendRelayRequest.disabled = false;
+    relayState=(await client.relayEnrollmentStatus(device)).state;
+    setEnrollment(relayState);
   }
   byId("recoverSection").hidden = !(isOwner || isCandidate) || localEpoch !== 0 || !identity.reference;
   byId("promotionSection").hidden = !isCandidate || localEpoch !== identity.epoch || identity.canRequestRecovery;
@@ -151,25 +200,20 @@ async function refresh() {
   } else {
     resetRecovery();
   }
-  if (isOwner && localEpoch === identity.epoch) {
-    targets = await client.listTargets(device);
-    byId("targets").replaceChildren(new Option("選択してください", ""), ...targets.map(t =>
-      new Option(t.subject + " / " + t.deviceId, t.deviceId)));
-    byId("targets").disabled = !targets.length;
-    controls.confirm.disabled = !targets.length;
-  } else {
-    byId("targets").disabled = true;
-    controls.confirm.disabled = true;
-  }
+  if (isOwner && localEpoch === identity.epoch) await renderTargets(await client.listTargets(device));
+  else await renderTargets([]);
   if (isCandidate) return localEpoch === identity.epoch
     ? "この端末での復旧が済みました。管理者の確認を待っています。"
     : "保存したバックアップファイルと復旧キーを使って、この端末を復旧してください。";
   if (!isOwner && localEpoch < identity.epoch) {
+    if(relayState&&relayState!=="approved")return "";
     try { pendingReceive = await client.prepareReceive(device, identity.epoch); }
-    catch (e) { if (e.status === 403) return "登録済み。共有が届くまでお待ちください。"; throw e; }
+    catch (e) { if (e.status === 403) return "端末登録済み。データの閲覧が許可されるまでお待ちください。"; throw e; }
+    controls.receive.hidden = false;
     controls.receive.disabled = false;
-    return "共有が届きました。この端末のパスキーで受け取ってください。";
+    return "この端末での閲覧が許可されました。";
   }
+  if(relayState&&relayState!=="approved")return "";
   return localEpoch === identity.epoch ? "この端末はデータを開く準備ができています。" : "共有元端末を設定してください。";
 }
 const actions = {
@@ -220,18 +264,18 @@ const actions = {
     return refresh();
   },
   check: refresh,
-  async confirm() {
-    invalidateShare();
-    const selected = targets.find(t => t.deviceId === byId("targets").value);
-    if (!selected) throw Error("共有先を選んでください");
-    pendingShare = await client.prepareSend(device, selected);
-    controls.send.disabled = false;
-    return "共有先: " + selected.subject + " / " + selected.deviceId + "。確認してからパスキーで許可してください。";
-  },
   async send() {
     const permit = pendingShare;
     invalidateShare();
-    await permit();
+    if(!permit)throw Error("共有先を選び直してください。");
+    byId("targets").disabled=true;
+    try{await permit();}
+    catch(error){
+      const checked=byId("targetList").querySelector("input:checked");
+      if(checked)checked.checked=false;
+      if(error.name==="NotAllowedError")throw Error("共有は確定していません。共有先を選び直してください。");
+      throw error;
+    }finally{byId("targets").disabled=false;}
     await refresh();
     return "選んだ端末に共有しました。";
   },
@@ -239,17 +283,26 @@ const actions = {
     const receive = pendingReceive;
     pendingReceive = undefined;
     controls.receive.disabled = true;
-    const session = await receive();
-    session.close();
-    return "この端末で共有データを開けるようになりました。";
+    try {
+      const session = await receive();
+      session.close();
+    } catch(error) {
+      pendingReceive=receive;
+      controls.receive.disabled=false;
+      throw error;
+    }
+    controls.receive.hidden=true;
+    return "閲覧設定が完了しました。この端末で暗号化されたデータを開けます。";
   },
   async sendRelayRequest(){
     try {
+      controls.sendRelayRequest.disabled=true;
+      byId("relayState").textContent="申請を送信中…";
       const result=await client.requestRelayEnrollment(device);
-      if(result.state==="approved")return "この端末の登録は承認済みです。閲覧の許可とは別です。";
-      if(result.state==="rejected")return "申請は却下されました。管理者に確認してください。";
-      return "端末登録を申請しました。Relay管理者の承認を待っています。";
+      setEnrollment(result.state);
+      return "";
     } catch(error) {
+      setEnrollment("not_requested");
       if(error.status===429)throw Error("申請が多いため、時間をおいてもう一度試してください。");
       if(error.status===409)throw Error("Relayの初期設定や申請状況を管理者に確認してください。");
       throw Error("端末登録を申請できませんでした。状態を更新してもう一度試してください。");
@@ -271,14 +324,14 @@ const actions = {
     return refresh();
   },
 };
-for (const [name, button] of Object.entries(controls)) button.addEventListener("click", async () => {
+for (const [name, action] of Object.entries(actions)) controls[name].addEventListener("click", async () => {
+  const button=controls[name];
   if (locked || button.disabled) return;
   locked = true;
-  try { show(await actions[name]()); }
+  try { show(await action()); }
   catch (e) { show(e.message || "操作を完了できませんでした"); }
   finally { locked = false; }
 });
-byId("targets").addEventListener("change", invalidateShare);
 byId("setupSaved").addEventListener("change", () => {
   controls.saveInitialShare.disabled = !byId("setupSaved").checked || !initialInstall || initialSaved;
 });

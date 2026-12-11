@@ -21,7 +21,7 @@ const page=(title,role,peer)=>'<!doctype html><html lang="ja"><meta charset="utf
 const browserAdmin = String.raw`(function browserAdmin(messages){
   const el=id=>document.getElementById(id),sharing=document.querySelector("main").dataset.role==="sharing";
   const base=sharing?"/api/sharing/manage/":"/api/threshold/manage/";
-  let busy=false,info;
+  let busy=false,info,noticeTimer;
   async function request(action,payload={}){
     const endpoint=!sharing&&["approve","revoke"].includes(action)?"/api/threshold/devices/"+action:base+action;
     const out=await fetch(endpoint,{method:"POST",redirect:"error",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
@@ -73,7 +73,7 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
       const li=document.createElement("li"),b=document.createElement("button");
       const label=document.createElement("span");
       label.className="device-id mono";
-      label.textContent=row.subject+" / "+row.device_id;
+      label.textContent=(row.email??row.subject)+(row.code?" / 照合コード: "+row.code:"")+" / 端末: "+row.device_id;
       li.append(label);
       if(row.revoked_at!==null){
         const badge=document.createElement("span");badge.className="badge";badge.textContent="失効済み";li.append(badge);return li;
@@ -91,6 +91,7 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
   async function run(operation,trigger){
     if(busy)return;
     busy=true;
+    clearTimeout(noticeTimer);
     const notice=el("notice"), section=trigger?.closest("section");
     if(section)section.append(notice);
     if(trigger)trigger.disabled=true;
@@ -99,6 +100,7 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     try{
       notice.textContent=(await operation())||"";
       if(notice.dataset)notice.dataset.state="success";
+      if(notice.textContent)noticeTimer=setTimeout(()=>{notice.textContent="";},6500);
     }catch(e){
       notice.textContent=e.message;
       if(notice.dataset)notice.dataset.state="error";
@@ -150,7 +152,7 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     await request("promote");await refresh();return "反映しました。";
   },el("promote"));
   el("reload").onclick=()=>run(refresh);
-  run(async()=>{await refresh();return "設定を確認しました。";});
+  run(refresh);
 })`;
 // The target is administrator-configured. No caller-supplied return URL,
 // credentials, or recovery information is allowed in this navigation.

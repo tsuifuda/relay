@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
-import { submitEnrollment, pendingEnrollments, decideEnrollment } from "../src/threshold/enrollment.mjs";
+import { enrollmentRecipients, enrollmentStatus, submitEnrollment, pendingEnrollments, decideEnrollment } from "../src/threshold/enrollment.mjs";
 import { createSharingWorker } from "../src/sharing/worker.mjs";
 import { signApplicationRead, readAssertionHeader } from "../src/threshold/read-assertion.mjs";
 import { createThresholdWorker } from "../src/threshold/worker.mjs";
@@ -27,7 +27,7 @@ async function database(t,kind,files){
 }
 test("separate Access administrators can initialize and recover a vault via management APIs without config redeploy",async t=>{
   const [sharingSql,SHARING_DB]=await database(t,"sharing",["0001_device_sharing.sql","0002_management.sql","0003_recovery_request.sql"]);
-  const [relaySql,THRESHOLD_DB]=await database(t,"threshold",["0001_threshold.sql","0002_management.sql","0003_enrollment_requests.sql"]);
+  const [relaySql,THRESHOLD_DB]=await database(t,"threshold",["0001_threshold.sql","0002_management.sql","0003_enrollment_requests.sql","0004_device_enrollment_identity.sql"]);
   const issuer="https://separate-admins.cloudflareaccess.com", sOrigin="https://sharing.example.invalid",
     rOrigin="https://relay.example.invalid",sAud="1".repeat(64),rAud="2".repeat(64);
   const pair=await generateKeyPair("RS256"), keys=createLocalJWKSet({keys:[{...await exportJWK(pair.publicKey),kid:"test",alg:"RS256"}]});
@@ -50,7 +50,7 @@ test("separate Access administrators can initialize and recover a vault via mana
       headers:{origin:from,"content-type":"application/json",...(subject?{"cf-access-jwt-assertion":subject}:{})},
       body:body===undefined?undefined:JSON.stringify(body)});
   }
-  sEnv.RELAY_ENROLLMENT={async submit({subject,email,request}){
+  sEnv.RELAY_ENROLLMENT={async recipients(vault,ids){return enrollmentRecipients(THRESHOLD_DB,vault,ids);},async status(vault,device){return enrollmentStatus(THRESHOLD_DB,vault,device,Math.floor(Date.now()/1000));},async submit({subject,email,request}){
     const vault=(await relayManagedRow(THRESHOLD_DB))?.vault_id;
     return submitEnrollment(THRESHOLD_DB,{origin:sOrigin,vault,subject,email,request,now:Math.floor(Date.now()/1000)});
   }};
@@ -142,6 +142,8 @@ test("separate Access administrators can initialize and recover a vault via mana
   assert.equal(listed.pending[0].deviceId,ownerDevice);
   assert.match(listed.pending[0].code,/^[0-9A-F]{4}(?:-[0-9A-F]{4}){2}$/);
   assert.equal((await r("manage/status",relayOwner)).status,403);
+  assert.equal((await (await s("relay-status",owner,await sign(initial,ownerDevice,"relay-status"))).json()).state,"pending");
+  assert.equal((await s("relay-status",sharingAdmin,await sign(initial,ownerDevice,"relay-status"))).status,403);
   const confirm={requestId:listed.pending[0].id,code:listed.pending[0].code};
   assert.equal((await r("manage/approve-enrollment",sharingOnRelay,confirm)).status,403);
   assert.equal((await r("manage/approve-enrollment",relayAdmin,{...confirm,code:"0000-0000-0000"})).status,409);
@@ -149,6 +151,10 @@ test("separate Access administrators can initialize and recover a vault via mana
   assert.equal((await r("manage/approve-enrollment",relayAdmin,confirm)).status,200);
   assert.equal((await r("manage/approve-enrollment",relayAdmin,confirm)).status,409);
   assert.equal((await s("relay-enroll",owner,initialRequest)).status,409);
+  assert.equal((await (await s("relay-status",owner,await sign(initial,ownerDevice,"relay-status"))).json()).state,"approved");
+  const approved=(await (await r("manage/status")).json()).devices.find(d=>d.device_id===ownerDevice);
+  assert.equal(approved.code,confirm.code);
+  assert.equal(approved.email,listed.pending[0].email);
   const recordId="synthetic-record", record=await sealThresholdRecord(reference.publicKey,recordId,"架空ログ");
   assert.equal(await registerThresholdRecord(THRESHOLD_DB,{vaultId,recordId,enc:record.enc},(await relayManagedRow(THRESHOLD_DB)).vault_id),true);
   const read=(proof,deviceId)=>signThresholdRequest(proof.privateKey,{vaultId,deviceId,subject:"owner",
@@ -230,13 +236,13 @@ test("Worker bundling leaves the browser management script self-contained", asyn
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(called,1);
   assert.equal(elements.get("summary").textContent,"未設定");
-  assert.equal(elements.get("notice").textContent,"設定を確認しました。");
+  assert.equal(elements.get("notice").textContent,"");
   assert.equal(elements.get("begin-section").hidden,false);
 });
 
 
 test("Relay never reapplies a signed enrollment, bounds the queue and cannot approve an expired or rejected request",async t=>{
-  const [sql,db]=await database(t,"threshold",["0001_threshold.sql","0003_enrollment_requests.sql"]);
+  const [sql,db]=await database(t,"threshold",["0001_threshold.sql","0003_enrollment_requests.sql","0004_device_enrollment_identity.sql"]);
   const origin="https://sharing.example.invalid",vault="vault",now=10000,subject="reader";
   const device=await createThresholdDeviceProof(),receiver=await createThresholdDeviceProof();
   const bind=(n,time=now,from=origin,who=subject)=>signThresholdSharingRequest(device.privateKey,

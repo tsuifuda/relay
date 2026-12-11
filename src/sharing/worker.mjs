@@ -12,7 +12,7 @@ const encoder = new TextEncoder();
 const answer = (status, data) => Response.json(data, { status, headers: {
   "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
 } });
-const actions = new Set(["register", "targets", "share", "delivery", "recovery-ready", "relay-enroll"]);
+const actions = new Set(["register", "targets", "share", "delivery", "recovery-ready", "relay-enroll", "relay-status"]);
 
 function point(value) {
   if (!hex(value, 65) || !value.startsWith("04")) throw Error("Invalid point");
@@ -67,7 +67,7 @@ function settings(env) {
 
 function valid(p, action, config, now) {
   return p?.action === action && p.vaultId === config.vault && p.epoch === config.epoch && id(p.deviceId) &&
-    Array.isArray(p.data) && p.data.length === ({ register: 2, share: 6, targets: 0, delivery: 0, "recovery-ready": 0, "relay-enroll": 2 })[action] &&
+    Array.isArray(p.data) && p.data.length === ({ register: 2, share: 6, targets: 0, delivery: 0, "recovery-ready": 0, "relay-enroll": 2, "relay-status": 0 })[action] &&
     hex(p.nonce, 32) && hex(p.signature, 64) && Number.isSafeInteger(p.expiresAt) &&
     p.expiresAt > now && p.expiresAt <= now + 60;
 }
@@ -188,6 +188,11 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
 
         if (!row || row.revoked_at !== null || row.subject !== actor.subject ||
             !await verify(row.proof_key, access.origin, actor.subject, p)) return answer(403, { error: "not authorized" });
+        if (action === "relay-status") {
+          if (!management || !env.RELAY_ENROLLMENT) return answer(404,{error:"enrollment_disabled"});
+          return answer(200,{state:await env.RELAY_ENROLLMENT.status(vault,{deviceId:row.device_id,subject:actor.subject,
+            proofKey:row.proof_key,recipientPublic:row.recipient_key})});
+        }
         if (action === "relay-enroll") {
           if (!management || !env.RELAY_ENROLLMENT || p.data[0]!==row.proof_key || p.data[1]!==row.recipient_key)
             return answer(403,{error:"invalid_enrollment"});
@@ -226,17 +231,29 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
           return answer(403, { error: "not authorized" });
         }
         if (action === "targets") {
-          const { results } = await db.prepare(`SELECT r.device_id,r.subject,r.recipient_key FROM sharing_device r
+          const { results } = await db.prepare(`SELECT r.device_id,r.subject,r.recipient_key,r.proof_key FROM sharing_device r
             WHERE r.vault_id=? AND r.device_id<>? AND r.device_id<>? AND r.revoked_at IS NULL AND NOT EXISTS
               (SELECT 1 FROM sharing_delivery d WHERE d.vault_id=r.vault_id AND d.device_id=r.device_id AND d.epoch=?)
             ORDER BY r.device_id LIMIT 50`).bind(vault, seed, recoveryDevice ?? seed, epoch).all();
-          return answer(200, { targets: results.map(r => ({ vaultId: vault, deviceId: r.device_id, subject: r.subject,
-            epoch, recipientPublic: r.recipient_key })) });
+          const approved=management&&env.RELAY_ENROLLMENT&&results.length
+            ?new Map((await env.RELAY_ENROLLMENT.recipients(vault,results.map(r=>r.device_id))).map(r=>[r.device_id,r])):null;
+          return answer(200, { targets: results.flatMap(r=>{
+            const a=approved?.get(r.device_id);
+            if(approved&&(!a||a.subject!==r.subject||a.proof_key!==r.proof_key||a.delivery_key!==r.recipient_key))return [];
+            return [{vaultId:vault,deviceId:r.device_id,subject:r.subject,epoch,proofKey:r.proof_key,
+              recipientPublic:r.recipient_key,...(a?.enrollment_email?{email:a.enrollment_email}:{})}];
+          }) });
         }
 
         const [device, recipient, sender, sharePublic, enc, ct] = p.data;
         if (!id(device) || device === seed || device === recoveryDevice || !hex(ct, 48)) return answer(400, { error: "invalid packet" });
         try { [recipient, sender, sharePublic, enc].forEach(point); } catch { return answer(400, { error: "invalid packet" }); }
+        if(management&&env.RELAY_ENROLLMENT){
+          const target=await byDevice(db,vault,device);
+          const approved=(await env.RELAY_ENROLLMENT.recipients(vault,[device]))[0];
+          if(!target||!approved||target.subject!==approved.subject||target.proof_key!==approved.proof_key||
+            target.recipient_key!==recipient||recipient!==approved.delivery_key) return answer(403,{error:"recipient_not_approved"});
+        }
         const delivered = await db.prepare(`INSERT INTO sharing_delivery
             (vault_id,device_id,epoch,source_id,sender_key,recipient_key,device_public,enc,ct)
           SELECT r.vault_id,r.device_id,?,s.device_id,?,?,?,?,?

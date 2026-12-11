@@ -1,4 +1,4 @@
-import { decideEnrollment, pendingEnrollments, validEnrollmentOrigin } from "./enrollment.mjs";
+import { codeFor, decideEnrollment, pendingEnrollments, validEnrollmentOrigin } from "./enrollment.mjs";
 import { p256 } from "@noble/curves/nist.js";
 import { bytesToHex,hexToBytes } from "@noble/curves/utils.js";
 const point = value => typeof value === "string" && /^04[0-9a-f]{128}$/.test(value);
@@ -28,11 +28,13 @@ export async function manageRelay(env,action,p,actor,now=Math.floor(Date.now()/1
   const db=env.THRESHOLD_DB;
   if(action==="status" && p && !Array.isArray(p) && Object.keys(p).length===0){
     const row=await relayManagedRow(db);
-    const devices=row?(await db.prepare("SELECT device_id,subject,revoked_at FROM threshold_device WHERE vault_id=? ORDER BY device_id LIMIT 100")
+    const devices=row?(await db.prepare("SELECT device_id,subject,revoked_at,proof_key,enrollment_email FROM threshold_device WHERE vault_id=? ORDER BY device_id LIMIT 100")
       .bind(row.vault_id).all()).results:[];
     const enrollmentEnabled=validEnrollmentOrigin(env.RELAY_ENROLLMENT_ORIGIN);
     const pending=row&&enrollmentEnabled?await pendingEnrollments(db,row.vault_id,now):[];
-    return response(200,{phase:row?"active":"new",vaultId:row?.vault_id,epoch:row?.epoch,storageReady,devices,
+    return response(200,{phase:row?"active":"new",vaultId:row?.vault_id,epoch:row?.epoch,storageReady,devices:await Promise.all(devices.map(async ({proof_key,enrollment_email,...d})=>({
+      ...d,email:enrollment_email,code:await codeFor(proof_key).catch(()=>null),
+    }))),
       enrollmentEnabled,pending});
   }
   if(action==="approve-enrollment"||action==="reject-enrollment"){

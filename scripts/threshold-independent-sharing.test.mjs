@@ -87,7 +87,7 @@ test("independent sharing requires the pinned sharing device and addresses only 
   assert.equal(managementPage.status, 200);
   assert.match(managementPage.headers.get("content-security-policy"), /script-src 'self'/);
   assert.equal(managementPage.headers.get("cache-control"), "no-store");
-  assert.match(await managementPage.text(), /パスキーで共有を許可/);
+  assert.match(await managementPage.text(), /この端末に共有/);
   const uiJs = await page("/devices.js", ownerToken);
   assert.equal(uiJs.status, 200);
   assert.match(await uiJs.text(), /prepareSharingSigner/);
@@ -127,7 +127,7 @@ test("independent sharing requires the pinned sharing device and addresses only 
   const targets = await request("targets", await sign(a, "owner", "a", "targets"), ownerToken);
   assert.equal(targets.status, 200);
   const [target] = (await targets.json()).targets;
-  assert.deepEqual(target, { vaultId, deviceId: "b", epoch, subject: "reader", recipientPublic: readerKey.recipientPublic });
+  assert.deepEqual(target, { vaultId, deviceId: "b", epoch, subject: "reader", proofKey: b.proofKey, recipientPublic: readerKey.recipientPublic });
   const sender = await createThresholdDeliverySender();
   const secured = await protectThresholdShare(owner, share.secret, credentials(7));
   const packet = await prepareThresholdDeviceShare({ ...owner, publicShare: share.publicShare },
