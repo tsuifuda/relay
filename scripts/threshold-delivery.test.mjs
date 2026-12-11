@@ -87,7 +87,7 @@ test("isolated Workers release authenticated rotation packets only to retained d
   const old = "old-relay", updated = "new-relay";
   const provisioner = await mf.getWorker("offline-provisioner");
   const db = await mf.getD1Database("THRESHOLD_DB", "old-relay");
-  const schema = await readFile(new URL("../src/threshold/schema.sql", import.meta.url), "utf8");
+  const schema = await readFile(new URL("../migrations-threshold/0001_threshold.sql", import.meta.url), "utf8");
   for (const part of schema.trim().split(/;\s*(?=CREATE)/)) await db.prepare(part).run();
   const api = (worker, route, body, token = user) => mf.dispatchFetch(origin(worker) + "/api/threshold/" + route, {
     method: "POST", headers: { origin: origin(worker), "content-type": "application/json",

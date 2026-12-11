@@ -57,7 +57,7 @@ test("SDK and isolated Worker open records through D1 and block a revoked device
   }] }));
   t.after(() => mf.dispose());
   const db = await mf.getD1Database("THRESHOLD_DB", "threshold");
-  const sql = await readFile(new URL("../src/threshold/schema.sql", import.meta.url), "utf8");
+  const sql = await readFile(new URL("../migrations-threshold/0001_threshold.sql", import.meta.url), "utf8");
   for (const part of sql.trim().split(/;\s*(?=CREATE)/)) await db.prepare(part).run();
   const devices = await Promise.all([0, 1].map(() => createThresholdDeviceProof()));
   const recoveryKey = crypto.getRandomValues(new Uint8Array(32));

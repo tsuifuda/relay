@@ -89,3 +89,9 @@ Relay DB、Relay の持ち分、端末の持ち分、復旧キーを共有 Worke
 この間、共有を含む通常の操作は無効です。資料を別々に保存してから共有元の署名公開鍵を
 `SHARING_OWNER_PROOF` に固定し、公開の現世代参照情報を `SHARING_ACTIVE_REFERENCE` に設定して
 初期設定専用モードを解除します。既存保管庫には初期設定専用モードを使わないでください。
+
+閾値版のRelay APIの設定は `wrangler.threshold.jsonc` です。この Worker は共有画面、復旧キー、
+初期設定処理を含みません。既存の `wrangler.jsonc`（スタンドアローン版）とは分けてください。
+共有 Worker とRelayそれぞれに別の検証ホスト・DB・Access Audienceを設定し、検証用の
+アカウント／デプロイ権限でだけ操作します。Relay用の持ち分は Worker のシークレットに
+登録し、公開設定やソースには書きません。

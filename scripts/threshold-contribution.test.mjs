@@ -6,7 +6,7 @@ import { p256 } from "@noble/curves/nist.js";
 import { bytesToHex } from "@noble/curves/utils.js";
 import { issueThresholdContribution, pruneThresholdNonces, thresholdProofMessage } from "../src/threshold/contribution.mjs";
 
-const schema = await readFile(new URL("../src/threshold/schema.sql", import.meta.url), "utf8");
+const schema = await readFile(new URL("../migrations-threshold/0001_threshold.sql", import.meta.url), "utf8");
 const now = 1000;
 const ephemeral = () => bytesToHex(p256.getPublicKey(p256.utils.randomSecretKey(), false));
 

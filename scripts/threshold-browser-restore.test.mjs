@@ -52,7 +52,7 @@ test("restoration verifies an enrolled passkey, replaces only the proof key and 
   }));
   t.after(() => mf.dispose());
   const db = await mf.getD1Database("DB");
-  const sql = await readFile(new URL("../src/threshold/schema.sql", import.meta.url), "utf8");
+  const sql = await readFile(new URL("../migrations-threshold/0001_threshold.sql", import.meta.url), "utf8");
   for (const part of sql.trim().split(/;\s*(?=CREATE)/)) await db.prepare(part).run();
   const ctx = { origin: "https://app.example.invalid", vault: "vault", subject: "operator", now: 1000 };
   const binding = { vaultId: ctx.vault, deviceId: "browser" };

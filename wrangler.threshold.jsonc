@@ -1,0 +1,11 @@
+{
+  "name": "passkey-vault-threshold-relay",
+  "main": "src/threshold/deploy.mjs",
+  "compatibility_date": "2026-12-09",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": { "ENABLE_THRESHOLD_EXPERIMENT": "1" },
+  "d1_databases": [
+    { "binding": "THRESHOLD_DB", "database_name": "passkey-vault-threshold-relay", "migrations_dir": "migrations-threshold" }
+  ]
+}
