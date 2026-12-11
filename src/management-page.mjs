@@ -13,7 +13,8 @@ const page=(title,role)=>'<!doctype html><html lang="ja"><meta charset="utf-8"><
 '<section id="reserve-section" hidden><h2>所有端末をすべて失った場合</h2><p>失くした端末はRelayと共有サービスの両方で失効させます。復旧キーは管理者に渡しません。</p><button id="reserve">新しい端末での復旧を許可</button></section>'+
 '<section id="promote-section" hidden><h2>復旧先へ切り替える</h2><p>所有者に<a href="/devices?recover=1">端末の復旧画面</a>を案内し、持ち分を復旧した端末と本人から受け取った公開情報を照合します。</p><label>復旧先の公開情報 <input type="file" id="promote-file" accept=".json,application/json"></label> <button id="promote">復旧先に切り替える</button></section>'+
 '<p id="devices-link" hidden><a href="/devices">所有者用の端末管理画面</a></p><button id="reload">状態を更新</button></main><script defer src="/manage.js"></script></html>';
-function browserAdmin(messages){
+// Keep browser code out of the Worker bundler. It executes in a different realm.
+const browserAdmin = String.raw`(function browserAdmin(messages){
   const el=id=>document.getElementById(id),sharing=document.querySelector("main").dataset.role==="sharing";
   const base=sharing?"/api/sharing/manage/":"/api/threshold/manage/";
   let busy=false,info;
@@ -95,11 +96,11 @@ function browserAdmin(messages){
   });
   el("reload").onclick=()=>run(refresh);
   run(async()=>{await refresh();return "設定を確認しました。";});
-}
+})`;
 export function managementAsset(path,role){
   const headers={"cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer",
     "content-security-policy":"default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"};
-  return path==="/manage.js"?new Response("("+browserAdmin.toString()+")("+JSON.stringify(errors)+");",
+  return path==="/manage.js"?new Response(browserAdmin+"("+JSON.stringify(errors)+");",
     {headers:{...headers,"content-type":"text/javascript; charset=utf-8"}})
     :new Response(page(role==="sharing"?"Passkey Vault 共有管理":"Passkey Vault Relay 管理",role),
       {headers:{...headers,"content-type":"text/html; charset=utf-8"}});

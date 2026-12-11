@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { build } from "esbuild";
 import { test } from "node:test";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
@@ -150,4 +151,30 @@ test("separate Access administrators can initialize and recover a vault via mana
   assert.equal((await s("targets",owner,await sign(rep,recoveryDevice,"targets"))).status,200);
   assert.equal(await open(rep,recoveryDevice),"架空ログ");
   assert.equal((await r("contribute",relayOwner,await read(initial,ownerDevice))).status,403);
+});
+
+test("Worker bundling leaves the browser management script self-contained", async () => {
+  const output=await build({ entryPoints:["src/management-page.mjs"],bundle:true,write:false,format:"esm",keepNames:true });
+  const url="data:text/javascript;base64,"+Buffer.from(output.outputFiles[0].text).toString("base64");
+  const { managementAsset }=await import(url);
+  const source=await managementAsset("/manage.js","sharing").text();
+  assert.doesNotMatch(source,/__name/);
+  const elements=new Map();
+  const doc={
+    querySelector:()=>({dataset:{role:"sharing"}}),
+    getElementById(id){
+      if(!elements.has(id))elements.set(id,{value:"",replaceChildren(){}});
+      return elements.get(id);
+    },
+  };
+  let called=0;
+  new Function("document","addEventListener","fetch",source)(doc,()=>{},async()=>{
+    called++;
+    return Response.json({phase:"new",devices:[]});
+  });
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(called,1);
+  assert.equal(elements.get("summary").textContent,"未設定");
+  assert.equal(elements.get("notice").textContent,"設定を確認しました。");
+  assert.equal(elements.get("begin-section").hidden,false);
 });
