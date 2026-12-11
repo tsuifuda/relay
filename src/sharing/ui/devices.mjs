@@ -10,7 +10,10 @@ const client = createThresholdSharingClient({ devices });
 const setupUrls = [];
 const publicUrls = new Map();
 const recoveryMode = new URLSearchParams(location.search).get("recover") === "1";
-if (recoveryMode) document.title = byId("pageTitle").textContent = "Passkey Vault 共有サービス｜端末の復旧";
+if (recoveryMode) {
+  document.title = "Passkey Vault 共有サービス｜端末の復旧";
+  byId("screenName").textContent = "端末の復旧";
+}
 let initialKit;
 let initialSaved = false;
 function clearSetup() {

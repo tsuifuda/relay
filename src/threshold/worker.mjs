@@ -43,7 +43,7 @@ export function createThresholdWorker({ resolveKeys } = {}) {
       const contribution = url.pathname === "/api/threshold/contribute";
       const session = url.pathname === "/api/threshold/session";
       const managed = relayManagementEnabled(env);
-      const adminUI = managed && request.method==="GET" && ["/manage","/manage.js"].includes(url.pathname);
+      const adminUI = managed && request.method==="GET" && ["/manage","/manage.js","/manage.css"].includes(url.pathname);
       const manageAction = managed && url.pathname.match(/^\/api\/threshold\/manage\/([a-z]+)$/)?.[1];
       const approve = url.pathname === "/api/threshold/devices/approve";
       const revoke = url.pathname === "/api/threshold/devices/revoke";

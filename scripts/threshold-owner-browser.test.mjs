@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { DatabaseSync } from "node:sqlite";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -109,10 +109,20 @@ test("sharing management screens set up, revoke and promote a new browser using 
   env = { ...base, ENABLE_SHARING_MANAGEMENT:"1", SHARING_ADMIN_SUBJECTS:subject };
   const flags = { localTestCertificate:true };
   const first = await openChrome(t,origin+"/manage","設定を確認しました",flags);
+  async function layout(browser,name,width,height){
+    await browser.viewport(width,height);
+    assert.equal(await browser.js("document.documentElement.scrollWidth===window.innerWidth"),true);
+    assert.equal(await browser.js("getComputedStyle(document.querySelector('.hero')).borderRadius"),width<=608?"14.4px":"20px");
+    if(process.env.THRESHOLD_UI_CAPTURE)await writeFile(join(process.env.THRESHOLD_UI_CAPTURE,name+".png"),await browser.screenshot());
+  }
+  await layout(first,"sharing-manager-phone",390,844);
+  await layout(first,"sharing-manager-desktop",1280,900);
   await first.press("begin","初期設定を続けてください");
   await first.js('location.href="/devices"').catch(()=>{});
   await first.wait("この端末を登録してください");
   assert.equal(await first.js("document.title"),"Passkey Vault 共有サービス｜端末管理");
+  await layout(first,"devices-phone",390,844);
+  assert.ok(await first.js("document.getElementById('register').getBoundingClientRect().height>=44"));
   async function register(browser, expected) {
     await browser.press("register",[expected,"もう一度認証"]);
     if ((await browser.js("document.querySelector('output').textContent")).includes("もう一度認証")) {
@@ -149,8 +159,10 @@ test("sharing management screens set up, revoke and promote a new browser using 
   const requestCount=requests.length;
   await fillFile(first,"activate-file",files[1]);
   await first.press("activate","別の種類の資料です");
+  assert.equal(await first.js("document.getElementById('notice').parentElement.id"),"activate-section");
   assert.equal(requests.length,requestCount);
   const relayAdmin=await openChrome(t,relayOrigin+"/manage","設定を確認しました",flags);
+  await layout(relayAdmin,"relay-manager-phone",390,844);
   await fillFile(relayAdmin,"install-file",files[1]);
   await relayAdmin.press("install","別の種類の資料です");
   await fillFile(relayAdmin,"install-file",files[2]);

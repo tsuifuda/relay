@@ -79,6 +79,8 @@ export async function openChrome(t, url, ready = "未登録", { chrome, localTes
   return {
     click,
     js,
+    viewport: (width,height) => cdp("Emulation.setDeviceMetricsOverride",{width,height,deviceScaleFactor:1,mobile:false}),
+    screenshot: async () => Buffer.from((await cdp("Page.captureScreenshot",{format:"png"})).data,"base64"),
     downloads: path => cdp("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: path }),
     wait,
     async clickInList(code, action) {

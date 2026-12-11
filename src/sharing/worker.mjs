@@ -93,7 +93,7 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
       const action = url.pathname.match(/^\/api\/sharing\/([a-z]+)$/)?.[1];
       const management = env.ENABLE_SHARING_MANAGEMENT === "1";
       const manageAction = management && url.pathname.match(/^\/api\/sharing\/manage\/([a-z]+)$/)?.[1];
-      const adminUI = management && request.method === "GET" && ["/manage","/manage.js"].includes(url.pathname);
+      const adminUI = management && request.method === "GET" && ["/manage","/manage.js","/manage.css"].includes(url.pathname);
       const ui = request.method === "GET" && ["/devices", "/devices.js", "/devices.css"].includes(url.pathname);
       if (!adminUI && !manageAction && !ui && (request.method !== "POST" || (!actions.has(action) && action !== "revoke" && action !== "session"))) {
         return answer(404, { error: "not found" });
