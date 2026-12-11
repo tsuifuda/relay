@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildSharingUI } from "./build-sharing-ui.mjs";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
@@ -32,8 +35,18 @@ test("independent sharing requires the pinned sharing device and addresses only 
     export default createSharingWorker({ resolveKeys: createLocalJWKSet({ keys: [${JSON.stringify(jwk)}] }) });
   ` }, write: false, bundle: true, format: "esm", platform: "browser" });
   const a = await createThresholdDeviceProof(), b = await createThresholdDeviceProof();
+  const assets = await mkdtemp(join(tmpdir(), "passkey-sharing-assets-"));
+  t.after(() => rm(assets, { recursive: true, force: true }));
+  await buildSharingUI(assets);
   const mf = new Miniflare(convertV4MiniflareOptions({ workers: [{
     name: "independent-sharing", modules: true, script: output.outputFiles[0].text, compatibilityDate: "2026-12-09",
+    serviceBindings: { SHARING_ASSETS: async request => {
+      const path = new URL(request.url).pathname;
+      const types = { "/devices.html": "text/html; charset=utf-8", "/devices.js": "text/javascript", "/devices.css": "text/css" };
+      return Object.hasOwn(types, path)
+        ? new Response(await readFile(join(assets, path.slice(1))), { headers: { "content-type": types[path] } })
+        : new Response(null, { status: 404 });
+    } },
     d1Databases: ["SHARING_DB"], bindings: {
       SHARING_ORIGIN: origin, SHARING_ACCESS_TEAM_ORIGIN: issuer, SHARING_ACCESS_AUDIENCE: audience,
       SHARING_VAULT_ID: vaultId, SHARING_EPOCH: "1", SHARING_OWNER_SUBJECT: "owner", SHARING_OWNER_DEVICE: "a",
@@ -44,6 +57,18 @@ test("independent sharing requires the pinned sharing device and addresses only 
   const db = await mf.getD1Database("SHARING_DB", "independent-sharing");
   const sql = await readFile(new URL("../migrations-sharing/0001_device_sharing.sql", import.meta.url), "utf8");
   for (const part of sql.trim().split(/;\s*(?=CREATE)/)) await db.prepare(part).run();
+  const page = (path, token) => mf.dispatchFetch(origin + path, { headers: { "Cf-Access-Jwt-Assertion": token } });
+  assert.equal((await page("/devices", relayAudienceToken)).status, 401);
+  const managementPage = await page("/devices", ownerToken);
+  assert.equal(managementPage.status, 200);
+  assert.match(managementPage.headers.get("content-security-policy"), /script-src 'self'/);
+  assert.equal(managementPage.headers.get("cache-control"), "no-store");
+  assert.match(await managementPage.text(), /パスキーで共有を許可/);
+  const uiJs = await page("/devices.js", ownerToken);
+  assert.equal(uiJs.status, 200);
+  assert.match(await uiJs.text(), /prepareSharingSigner/);
+  assert.equal((await page("/devices.js", relayAudienceToken)).status, 401);
+  assert.equal((await page("/devices.html", ownerToken)).status, 404);
   const request = (action, body, token, from = origin) => mf.dispatchFetch(origin + "/api/sharing/" + action, {
     method: "POST", headers: { origin: from, "content-type": "application/json", "Cf-Access-Jwt-Assertion": token },
     body: JSON.stringify(body),

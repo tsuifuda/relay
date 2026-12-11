@@ -9,6 +9,7 @@
   "scripts": {
     "db:local": "wrangler d1 migrations apply RELAY_DB --config wrangler.local.jsonc --local",
     "dev": "npm run db:local && wrangler dev --config wrangler.local.jsonc --local --ip 127.0.0.1",
+    "build:sharing-ui": "node scripts/build-sharing-ui.mjs",
     "check:bundle": "node scripts/check-bundle.mjs",
     "test": "node scripts/smoke.mjs",
     "test:cloudflare-smoke": "node scripts/smoke-cloudflare.mjs",

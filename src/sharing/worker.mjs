@@ -43,8 +43,21 @@ function settings(env) {
   const pinnedProof = env.SHARING_OWNER_PROOF;
   if (!env.SHARING_DB || !id(vault) || !Number.isSafeInteger(epoch) || epoch < 1 ||
       !isSubject(owner) || !id(seed)) throw Error("Missing independent sharing configuration");
-  point(pinnedProof);
-  return { access, vault, epoch, owner, seed, pinnedProof, db: env.SHARING_DB };
+  const setupOnly = env.SHARING_SETUP_ONLY === "1";
+  if (setupOnly && (epoch !== 1 || env.SHARING_ACTIVE_REFERENCE || pinnedProof)) {
+    throw Error("Setup mode cannot be used on an initialized vault");
+  }
+  if (!setupOnly) point(pinnedProof);
+  let reference;
+  if (env.SHARING_ACTIVE_REFERENCE) {
+    const data = JSON.parse(env.SHARING_ACTIVE_REFERENCE);
+    if (data.vaultId !== vault || data.epoch !== epoch ||
+        !p256.Point.fromBytes(point(data.publicShare)).add(p256.Point.fromBytes(point(data.relayPublic)))
+          .equals(p256.Point.fromBytes(point(data.publicKey)))) throw Error("Invalid recovery reference");
+    const { publicShare, relayPublic, publicKey } = data;
+    reference = { vaultId: vault, epoch, publicShare, relayPublic, publicKey };
+  }
+  return { access, vault, epoch, owner, seed, pinnedProof, reference, setupOnly, db: env.SHARING_DB };
 }
 
 function valid(p, action, config, now) {
@@ -73,15 +86,29 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
     async fetch(request, env) {
       const url = new URL(request.url);
       const action = url.pathname.match(/^\/api\/sharing\/([a-z]+)$/)?.[1];
-      if (request.method !== "POST" || (!actions.has(action) && action !== "revoke" && action !== "session")) return answer(404, { error: "not found" });
+      const ui = request.method === "GET" && ["/devices", "/devices.js", "/devices.css"].includes(url.pathname);
+      if (!ui && (request.method !== "POST" || (!actions.has(action) && action !== "revoke" && action !== "session"))) {
+        return answer(404, { error: "not found" });
+      }
       try {
         const config = settings(env);
-        const { access, vault, epoch, owner, seed, pinnedProof, db } = config;
-        if (url.origin !== access.origin || request.headers.get("origin") !== access.origin) {
+        const { access, vault, epoch, owner, seed, pinnedProof, reference, setupOnly, db } = config;
+        if (url.origin !== access.origin || (!ui && request.headers.get("origin") !== access.origin)) {
           return answer(403, { error: "origin rejected" });
         }
         const actor = await accessIdentity(request, access, resolveKeys);
         if (!actor) return answer(401, { error: "authentication required" });
+        if (ui) {
+          if (!env.SHARING_ASSETS) return answer(404, { error: "not found" });
+          if (url.pathname === "/devices") url.pathname = "/devices.html";
+          const asset = await env.SHARING_ASSETS.fetch(new Request(url, { method: "GET" }));
+          if (!asset.ok) return answer(404, { error: "not found" });
+          return new Response(asset.body, { headers: {
+            "Content-Type": asset.headers.get("content-type") ?? "application/octet-stream",
+            "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+          } });
+        }
         let p;
         try { p = await boundedJson(request); } catch { return answer(400, { error: "invalid request" }); }
 
@@ -89,8 +116,10 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
           if (!p || Array.isArray(p) || typeof p !== "object" || Object.keys(p).length !== 0) {
             return answer(400, { error: "invalid request" });
           }
-          return answer(200, { vaultId: vault, subject: actor.subject, epoch });
+          return answer(200, { vaultId: vault, subject: actor.subject, epoch,
+            setupOnly, ...(actor.subject === owner ? { ownerDevice: seed, reference } : {}) });
         }
+        if (setupOnly) return answer(403, { error: "sharing has not been configured" });
         // This operator can remove access; they cannot initiate sharing or
         // change the pinned seed. Re-enrollment always uses a different ID.
         if (action === "revoke") {

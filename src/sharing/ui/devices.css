@@ -1,0 +1,9 @@
+:root { color-scheme:light dark; font:16px/1.55 system-ui,sans-serif }
+body { margin:0 }
+main { max-width:40rem; margin:0 auto; padding:2rem 1rem }
+section { padding:1rem 0; border-top:1px solid GrayText }
+label { display:block; margin:.7rem 0 }
+button, input, select { font:inherit; max-width:100% }
+button { padding:.45rem .65rem; margin:.15rem }
+output, pre { display:block; padding:.7rem; overflow-wrap:anywhere; white-space:pre-wrap }
+output { border:1px solid GrayText; border-radius:.4rem }
