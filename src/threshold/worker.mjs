@@ -1,3 +1,4 @@
+import { stagingHeader, stagingIdentity } from "./staging-client-auth.mjs";
 // Separate experimental entry point; not routed by the existing Relay Worker.
 import { beginBrowserRestore, finishBrowserRestore, listBrowserRestoreCredentials } from "./browser-restore.mjs";
 import { getThresholdDelivery } from "./delivery.mjs";
@@ -49,11 +50,15 @@ export function createThresholdWorker({ resolveKeys } = {}) {
         if (url.origin !== config.origin || request.headers.get("origin") !== config.origin) {
           return answer(403, { error: "origin rejected" });
         }
-        const actor = await accessIdentity(request, config, resolveKeys);
-        if (!actor) return answer(401, { error: "authentication required" });
-        if ((approve || revoke) && !actor.canApprove) return answer(403, { error: "not authorized" });
+        const viaGateway = request.headers.has(stagingHeader);
+        if (viaGateway && env.THRESHOLD_STAGING_GATEWAY !== "1") return answer(401, { error: "authentication required" });
+        let actor = viaGateway ? null : await accessIdentity(request, config, resolveKeys);
+        if (!viaGateway && !actor) return answer(401, { error: "authentication required" });
         let payload;
         try { payload = await boundedBody(request); } catch { return answer(400, { error: "invalid request" }); }
+        if (viaGateway) actor = await stagingIdentity(request, env, config, payload);
+        if (!actor) return answer(401, { error: "authentication required" });
+        if ((approve || revoke) && !actor.canApprove) return answer(403, { error: "not authorized" });
         if (session) {
           if (!payload || Array.isArray(payload) || typeof payload !== "object" || Object.keys(payload).length) {
             return answer(400, { error: "invalid request" });
