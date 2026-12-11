@@ -1,3 +1,4 @@
+import { pruneEnrollmentRequests, validEnrollmentOrigin } from "./enrollment.mjs";
 import { verifyApplicationRead } from "./read-assertion.mjs";
 import { stagingHeader, stagingIdentity } from "./staging-client-auth.mjs";
 // Separate experimental entry point; not routed by the existing Relay Worker.
@@ -44,7 +45,7 @@ export function createThresholdWorker({ resolveKeys } = {}) {
       const session = url.pathname === "/api/threshold/session";
       const managed = relayManagementEnabled(env);
       const adminUI = managed && request.method==="GET" && ["/manage","/manage.js","/manage.css"].includes(url.pathname);
-      const manageAction = managed && url.pathname.match(/^\/api\/threshold\/manage\/([a-z]+)$/)?.[1];
+      const manageAction = managed && url.pathname.match(/^\/api\/threshold\/manage\/([a-z-]+)$/)?.[1];
       const approve = url.pathname === "/api/threshold/devices/approve";
       const revoke = url.pathname === "/api/threshold/devices/revoke";
       if (env.ENABLE_THRESHOLD_EXPERIMENT !== "1" ||
@@ -76,6 +77,9 @@ export function createThresholdWorker({ resolveKeys } = {}) {
         if (!actor) return answer(401, { error: "authentication required" });
         if ((manageAction || approve || revoke) && !actor.canApprove) return answer(403, { error: "not authorized" });
         if (manageAction) return await manageRelay(env,manageAction,payload,actor.subject);
+        if (managed && approve && validEnrollmentOrigin(env.RELAY_ENROLLMENT_ORIGIN)) {
+          return answer(409,{error:"approve_from_enrollment_list"});
+        }
         const installed = managed ? await relayManagedRow(env.THRESHOLD_DB) : null;
         const vaultId = managed ? installed?.vault_id : env.THRESHOLD_VAULT_ID;
         if (managed && !vaultId) return answer(409,{error:"relay has not been initialized"});
@@ -120,7 +124,10 @@ export function createThresholdWorker({ resolveKeys } = {}) {
     },
     async scheduled(_controller, env) {
       if (env.ENABLE_THRESHOLD_EXPERIMENT === "1") {
-        await pruneThresholdNonces(env.THRESHOLD_DB, Math.floor(Date.now() / 1000));
+        const now=Math.floor(Date.now()/1000);
+        await pruneThresholdNonces(env.THRESHOLD_DB, now);
+        if (relayManagementEnabled(env) && validEnrollmentOrigin(env.RELAY_ENROLLMENT_ORIGIN))
+          await pruneEnrollmentRequests(env.THRESHOLD_DB,now);
       }
     },
   };

@@ -1,5 +1,5 @@
 import { uiTheme } from "./ui-theme.mjs";
-const errors={recovery_not_reported:"復旧先端末からの申請をまだ受け取っていません。",storage_key_missing:"初回のホスティング設定が必要です。",already_started:"初期設定は開始済みです。",already_active:"この保管庫は設定済みです。",
+const errors={enrollment_unavailable:"申請が期限切れか、すでに処理されています。先に状態を更新してください。",recovery_not_reported:"復旧先端末からの申請をまだ受け取っていません。",storage_key_missing:"初回のホスティング設定が必要です。",already_started:"初期設定は開始済みです。",already_active:"この保管庫は設定済みです。",
  already_configured:"Relayは設定済みです。上書きできません。",invalid_configuration:"Relay用の設定ファイルが正しくありません。",
  configuration_mismatch:"保管庫・世代・所有端末が一致しません。",revoke_owner_first:"まず紛失した所有端末を失効させてください。",
  unknown_recovery_device:"復旧先端末が登録されていません。",device_unavailable:"その端末は失効済みか未登録です。",not_ready:"今の状態ではこの操作はできません。"};
@@ -11,6 +11,7 @@ const page=(title,role,peer)=>'<!doctype html><html lang="ja"><meta charset="utf
  '<section id="storage-section" hidden><h2>ホスティング時に一度だけ鍵を設定する</h2><p>導入担当者が、ここで生成した値をCloudflare Workerのシークレット <code>THRESHOLD_MANAGEMENT_KEY</code> に登録します。初期設定後に変更すると保管したRelayの持ち分を開けなくなります。復旧キーとは別です。</p><button class="primary" id="generate-key">設定用の鍵を生成してコピー</button> <input id="storage-key" hidden readonly autocomplete="off" aria-label="設定用の鍵"></section>'+
 '<section id="install-section" hidden><h2>Relayを有効にする</h2><p>Relay用の設定を選んでください。暗号化バックアップや復旧キーはここで使いません。</p><label>Relay用の設定 <input type="file" id="install-file" accept=".json,application/json"></label> <button class="primary" id="install">Relay設定を反映</button></section>'+
 '<section id="approve-section" hidden><h2>端末登録を承認</h2><p>先に端末の本人を確認します。この操作では既存データの閲覧権限は渡りません。</p><label>端末の公開登録情報 <input type="file" id="approve-file" accept=".json,application/json"></label> <button class="primary" id="approve">端末を承認</button></section>'+
+ '<section id="enrollment-section" hidden><h2>端末の登録申請</h2><p>本人のログイン情報と、端末に出る照合コードを確認してから承認します。この承認だけでは既存のデータを読めません。</p><p id="no-enrollments">承認待ちの端末はありません。</p><ul class="device-list" id="enrollment-list"></ul></section>'+
 '<section id="devices-section" hidden><h2>端末の状態と失効</h2><ul class="device-list" id="device-list"></ul></section>'+
 '<section id="reserve-section" hidden><h2>所有端末をすべて失った場合</h2><p>失くした端末はRelayと共有サービスの両方で失効させます。復旧キーは管理者に渡しません。</p><button class="primary" id="reserve">新しい端末での復旧を許可</button></section>'+
 '<section id="promote-section" hidden><h2>復旧先へ切り替える</h2><p>所有者に<a href="/devices?recover=1">端末の復旧画面</a>を案内し、端末での復旧後、ここに申請が表示されます。本人と端末を確認してから承認してください。</p><p id="recovery-request"></p><button class="primary" id="promote">この復旧先を承認</button></section>'+
@@ -37,7 +38,30 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     show("begin",sharing&&info.phase==="new");show("activate",sharing&&info.phase==="setup");
     show("storage",!sharing&&info.phase==="new"&&!info.storageReady);
     show("install",!sharing&&info.phase==="new"&&info.storageReady);
-    if(info.storageReady){el("storage-key").value="";el("storage-key").hidden=true;}show("approve",!sharing&&info.phase==="active");
+    if(info.storageReady){el("storage-key").value="";el("storage-key").hidden=true;}show("approve",!sharing&&info.phase==="active"&&!info.enrollmentEnabled);
+    show("enrollment",!sharing&&info.phase==="active"&&info.enrollmentEnabled);
+    const queue=info.pending??[];
+    el("no-enrollments").hidden=queue.length>0;
+    el("enrollment-list").replaceChildren(...queue.map(row=>{
+      const li=document.createElement("li"), label=document.createElement("span");
+      label.className="device-id";
+      label.textContent=row.email+" / 照合コード: "+row.code+" / 端末: "+row.deviceId+
+        " / 期限: "+new Date(row.expiresAt*1000).toLocaleString("ja-JP");
+      li.append(label);
+      for(const [action,caption] of [["approve-enrollment","登録を承認"],["reject-enrollment","却下"]]){
+        const b=document.createElement("button");
+        b.className=action==="approve-enrollment"?"primary":"danger";
+        b.textContent=caption;
+        b.onclick=()=>run(async()=>{
+          if(!confirm(caption+"しますか？\n本人: "+row.email+"\n端末の照合コード: "+row.code))return "";
+          await request(action,action==="approve-enrollment"?{requestId:row.id,code:row.code}:{requestId:row.id});
+          await refresh();
+          return action==="approve-enrollment"?"端末登録を承認しました。閲覧の共有許可は別です。":"端末登録の申請を却下しました。";
+        },b);
+        li.append(b);
+      }
+      return li;
+    }));
     show("devices",!!info.vaultId&&(info.phase==="active"||info.phase==="recovery"));
     show("reserve",sharing&&info.phase==="active");show("promote",sharing&&info.phase==="recovery");
     el("recovery-request").textContent=info.recoveryReady

@@ -12,7 +12,7 @@ const encoder = new TextEncoder();
 const answer = (status, data) => Response.json(data, { status, headers: {
   "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
 } });
-const actions = new Set(["register", "targets", "share", "delivery", "recovery-ready"]);
+const actions = new Set(["register", "targets", "share", "delivery", "recovery-ready", "relay-enroll"]);
 
 function point(value) {
   if (!hex(value, 65) || !value.startsWith("04")) throw Error("Invalid point");
@@ -67,7 +67,7 @@ function settings(env) {
 
 function valid(p, action, config, now) {
   return p?.action === action && p.vaultId === config.vault && p.epoch === config.epoch && id(p.deviceId) &&
-    Array.isArray(p.data) && p.data.length === ({ register: 2, share: 6, targets: 0, delivery: 0, "recovery-ready": 0 })[action] &&
+    Array.isArray(p.data) && p.data.length === ({ register: 2, share: 6, targets: 0, delivery: 0, "recovery-ready": 0, "relay-enroll": 2 })[action] &&
     hex(p.nonce, 32) && hex(p.signature, 64) && Number.isSafeInteger(p.expiresAt) &&
     p.expiresAt > now && p.expiresAt <= now + 60;
 }
@@ -152,6 +152,7 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
             setupOnly,
             canManage: management && adminSubjects(env.SHARING_ADMIN_SUBJECTS).has(actor.subject),
             canRequestRecovery: management && !!recoveryDevice && actor.subject === owner,
+            relayEnrollment: management && !!env.RELAY_ENROLLMENT,
             appUrl: appLink(env.SHARING_APP_URL),
             ...(actor.subject === owner ? { ownerDevice: seed, recoveryDevice, reference } : {}) });
         }
@@ -187,6 +188,15 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
 
         if (!row || row.revoked_at !== null || row.subject !== actor.subject ||
             !await verify(row.proof_key, access.origin, actor.subject, p)) return answer(403, { error: "not authorized" });
+        if (action === "relay-enroll") {
+          if (!management || !env.RELAY_ENROLLMENT || p.data[0]!==row.proof_key || p.data[1]!==row.recipient_key)
+            return answer(403,{error:"invalid_enrollment"});
+          const { action,vaultId,deviceId,epoch,nonce,expiresAt,data,signature }=p;
+          const result=await env.RELAY_ENROLLMENT.submit({subject:actor.subject,email:actor.email,
+            request:{action,vaultId,deviceId,epoch,nonce,expiresAt,data,signature}});
+          return result?.state ? answer(result.status,{state:result.state})
+            : answer(result?.status ?? 503,{error:result?.error ?? "enrollment_unavailable"});
+        }
         if (action === "recovery-ready") {
           if (!management || p.deviceId !== recoveryDevice || actor.subject !== owner) return answer(403, { error: "not authorized" });
           // This confirms the registered candidate identified itself.

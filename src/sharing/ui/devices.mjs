@@ -1,6 +1,6 @@
 import { createThresholdOwnerSetup } from "../../../packages/passkey-vault-sdk/src/threshold-owner-setup.mjs";
 import { createThresholdBrowserStore } from "../../../packages/passkey-vault-sdk/src/threshold-browser.mjs";
-import { createThresholdSharingClient } from "../../../packages/passkey-vault-sdk/src/threshold-sharing-client.mjs";
+import { createThresholdSharingClient, relayEnrollmentCode } from "../../../packages/passkey-vault-sdk/src/threshold-sharing-client.mjs";
 
 const byId = name => document.getElementById(name);
 const status = byId("status");
@@ -108,11 +108,13 @@ async function refresh() {
   }
   if (!entry) return "この端末を登録してください。";
   // Proof and receiver keys are public. Never include private keys or PRF data.
-  byId("registration").hidden = false;
+  byId("registration").hidden = !!identity.relayEnrollment;
   publicFile("saveRegistration","passkey-vault-device-registration.json","registrationDetails",{
     vaultId: entry.vaultId, deviceId: entry.deviceId, subject:identity.subject,
     proofKey: entry.proofKey, deliveryKey: entry.deliveryKey,
   });
+  byId("relayRequest").hidden = true;
+  controls.sendRelayRequest.disabled = true;
   if (identity.setupOnly) {
     byId("setupSection").hidden = false;
     const hasShare = await devices.deviceEpoch(device) > 0;
@@ -126,6 +128,11 @@ async function refresh() {
   const isOwner = identity.ownerDevice === device.deviceId;
   byId("shareSection").hidden = !isOwner;
   const isCandidate = identity.recoveryDevice === device.deviceId && recoveryMode;
+  if(identity.relayEnrollment && (!isCandidate || localEpoch===identity.epoch)){
+    byId("relayRequestCode").textContent = await relayEnrollmentCode(entry.proofKey);
+    byId("relayRequest").hidden = false;
+    controls.sendRelayRequest.disabled = false;
+  }
   byId("recoverSection").hidden = !(isOwner || isCandidate) || localEpoch !== 0 || !identity.reference;
   byId("promotionSection").hidden = !isCandidate || localEpoch !== identity.epoch || identity.canRequestRecovery;
   if(isCandidate && localEpoch===identity.epoch && identity.canRequestRecovery) {
@@ -235,6 +242,18 @@ const actions = {
     const session = await receive();
     session.close();
     return "この端末で共有データを開けるようになりました。";
+  },
+  async sendRelayRequest(){
+    try {
+      const result=await client.requestRelayEnrollment(device);
+      if(result.state==="approved")return "この端末の登録は承認済みです。閲覧の許可とは別です。";
+      if(result.state==="rejected")return "申請は却下されました。管理者に確認してください。";
+      return "端末登録を申請しました。Relay管理者の承認を待っています。";
+    } catch(error) {
+      if(error.status===429)throw Error("申請が多いため、時間をおいてもう一度試してください。");
+      if(error.status===409)throw Error("Relayの初期設定や申請状況を管理者に確認してください。");
+      throw Error("端末登録を申請できませんでした。状態を更新してもう一度試してください。");
+    }
   },
   async recoverOwner() {
     const keyInput=byId("recoveryKey");

@@ -18,6 +18,12 @@
   <button class="primary" id="register" disabled>この端末を登録</button>
   <button id="check" disabled>状態を更新</button>
   <button class="primary" id="receive" disabled>パスキーでこの端末を使えるようにする</button>
+  <div id="relayRequest" class="inset" hidden>
+    <h3>データを開く端末として申請</h3>
+    <p>管理者から照合を求められたら、この端末に表示されるコードを伝えてください。復旧キーではありません。</p>
+    <p>照合コード：<strong class="mono" id="relayRequestCode"></strong></p>
+    <button class="primary" id="sendRelayRequest" disabled>Relayに端末登録を申請</button>
+  </div>
   <details id="registration" hidden><summary>Relay側の登録情報</summary>
     <p>共有サービスへの登録と、Relayでの閲覧許可は別です。Relay管理者が本人の情報を確認して閲覧を許可します。</p>
     <pre id="registrationDetails"></pre>

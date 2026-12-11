@@ -4,6 +4,7 @@
   "compatibility_date": "2026-12-09",
   "workers_dev": false,
   "preview_urls": false,
+  "triggers": { "crons": ["0 * * * *"] },
   "vars": { "ENABLE_THRESHOLD_EXPERIMENT": "1", "ENABLE_THRESHOLD_MANAGEMENT": "1" },
   "d1_databases": [
     { "binding": "THRESHOLD_DB", "database_name": "passkey-vault-threshold-relay", "migrations_dir": "migrations-threshold" }

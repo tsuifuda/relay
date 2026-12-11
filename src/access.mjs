@@ -35,6 +35,6 @@ export async function accessIdentity(request, config, resolveKeys) {
     // Service credentials are not administrator identities.
     if (payload.type !== "app" || !isSubject(payload.sub) ||
         typeof payload.email !== "string" || !payload.email.includes("@")) return null;
-    return { subject: payload.sub, canApprove: config.approvers.has(payload.sub) };
+    return { subject: payload.sub, email: payload.email, canApprove: config.approvers.has(payload.sub) };
   } catch { return null; }
 }

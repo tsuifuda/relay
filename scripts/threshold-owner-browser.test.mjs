@@ -11,6 +11,8 @@ import { test } from "node:test";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { buildSharingUI } from "./build-sharing-ui.mjs";
 import { openChrome } from "./helpers/local-chrome.mjs";
+import { submitEnrollment } from "../src/threshold/enrollment.mjs";
+import { relayManagedRow } from "../src/threshold/management.mjs";
 import { createThresholdWorker } from "../src/threshold/worker.mjs";
 import { createSharingWorker } from "../src/sharing/worker.mjs";
 
@@ -72,9 +74,14 @@ test("sharing management screens set up, revoke and promote a new browser using 
   };
   const relayDb = new DatabaseSync(":memory:");
   t.after(()=>relayDb.close());
-  for(const file of ["0001_threshold.sql","0002_management.sql"]){
+  for(const file of ["0001_threshold.sql","0002_management.sql","0003_enrollment_requests.sql"]){
     relayDb.exec(await readFile(new URL("../migrations-threshold/"+file,import.meta.url),"utf8"));
   }
+  const relayBinding={prepare(sql){
+    const statement=relayDb.prepare(sql);
+    const run=(...args)=>({first:()=>statement.get(...args)??null,all:()=>({results:statement.all(...args)}),run:()=>statement.run(...args)});
+    return {...run(),bind:run};
+  }};
   const relayWorker=createThresholdWorker({resolveKeys:createLocalJWKSet({keys:[{...await exportJWK(auth.publicKey),kid:"test",alg:"RS256"}]})});
   const relayAudience="4".repeat(64);
   const relayToken=await new SignJWT({type:"app",email:"owner@example.invalid"}).setSubject(subject).setIssuer(issuer)
@@ -90,11 +97,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
       const headers={"cf-access-jwt-assertion":relayToken};
       if(body){headers.origin=req.headers.origin;headers["content-type"]=req.headers["content-type"];}
       const out=await relayWorker.fetch(new Request(relayOrigin+req.url,{method:req.method,headers,body}),{
-        THRESHOLD_DB:{prepare(sql){
-          const statement=relayDb.prepare(sql);
-          const run=(...args)=>({first:()=>statement.get(...args)??null,all:()=>({results:statement.all(...args)})});
-          return {...run(),bind:run};
-        }},
+        THRESHOLD_DB:relayBinding,RELAY_ENROLLMENT_ORIGIN:origin,
         RELAY_ACCESS_ORIGIN:relayOrigin,ACCESS_TEAM_ORIGIN:issuer,ACCESS_AUDIENCE:relayAudience,
         RELAY_APPROVER_SUBJECTS:subject,ENABLE_THRESHOLD_EXPERIMENT:"1",ENABLE_THRESHOLD_MANAGEMENT:"1",
         THRESHOLD_MANAGEMENT_KEY:"f3".repeat(32),
@@ -106,7 +109,11 @@ test("sharing management screens set up, revoke and promote a new browser using 
   await once(relayServer,"listening");
   t.after(()=>new Promise(resolve=>{relayServer.close(resolve);relayServer.closeAllConnections();}));
   relayOrigin="https://localhost:"+relayServer.address().port;
-  env = { ...base, ENABLE_SHARING_MANAGEMENT:"1", SHARING_ADMIN_SUBJECTS:subject };
+  env = { ...base, ENABLE_SHARING_MANAGEMENT:"1", SHARING_ADMIN_SUBJECTS:subject,
+    RELAY_ENROLLMENT:{async submit({subject,email,request}){
+      return submitEnrollment(relayBinding,{origin,vault:(await relayManagedRow(relayBinding))?.vault_id,subject,email,request,
+        now:Math.floor(Date.now()/1000)});
+    }} };
   const flags = { localTestCertificate:true };
   const first = await openChrome(t,origin+"/manage","設定を確認しました",flags);
   async function layout(browser,name,width,height){
@@ -173,9 +180,20 @@ test("sharing management screens set up, revoke and promote a new browser using 
   await first.press("activate","反映しました");
   await first.js('location.href="/devices"').catch(()=>{});
   await first.wait("この端末はデータを開く準備ができています");
-  const originalRegistration=await first.js('JSON.parse(document.getElementById("registrationDetails").textContent)');
-  await fillFile(relayAdmin,"approve-file",originalRegistration);
-  await relayAdmin.press("approve","反映しました");
+  async function approveFromList(browser){
+    assert.equal(await browser.js('document.getElementById("registration").hidden'),true);
+    await browser.press("sendRelayRequest","Relay管理者の承認を待っています");
+    const code=await browser.js('document.getElementById("relayRequestCode").textContent');
+    assert.match(code,/^[0-9A-F]{4}(?:-[0-9A-F]{4}){2}$/);
+    await relayAdmin.click("reload");
+    for(let i=0;i<100&&!await relayAdmin.js('!!document.querySelector("#enrollment-list button")');i++)await delay(20);
+    assert.ok(await relayAdmin.js('document.querySelector("#enrollment-list").textContent.includes('+JSON.stringify(code)+')'));
+    assert.ok(await relayAdmin.js('document.querySelector("#enrollment-list").textContent.includes("owner@example.invalid")'));
+    assert.equal(await relayAdmin.js('document.getElementById("approve-section").hidden'),true);
+    await relayAdmin.js('window.confirm=()=>true; document.querySelector("#enrollment-list button.primary").click();');
+    await relayAdmin.wait("端末登録を承認しました。閲覧の共有許可は別です。");
+  }
+  await approveFromList(first);
   await relayAdmin.js('window.confirm=()=>true; document.querySelector("#device-list button").click();');
   await relayAdmin.wait("この端末を失効させました");
   await first.js('location.href="/manage"').catch(()=>{});
@@ -216,9 +234,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
   await next.js('location.href="/devices"').catch(()=>{});
   await next.wait("この端末はデータを開く準備ができています");
   assert.equal(await next.js('document.getElementById("shareSection").hidden'),false);
-  const recoveredRegistration=await next.js('JSON.parse(document.getElementById("registrationDetails").textContent)');
-  await fillFile(relayAdmin,"approve-file",recoveredRegistration);
-  await relayAdmin.press("approve","反映しました");
+  await approveFromList(next);
   assert.equal(relayDb.prepare("SELECT revoked_at FROM threshold_device WHERE device_id=?").get(recovery_device)?.revoked_at,null);
   const sent = JSON.stringify(requests);
   assert.ok(!sent.includes(key) && !sent.includes(JSON.stringify(files[1])));

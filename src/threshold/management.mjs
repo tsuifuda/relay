@@ -1,3 +1,4 @@
+import { decideEnrollment, pendingEnrollments, validEnrollmentOrigin } from "./enrollment.mjs";
 import { p256 } from "@noble/curves/nist.js";
 import { bytesToHex,hexToBytes } from "@noble/curves/utils.js";
 const point = value => typeof value === "string" && /^04[0-9a-f]{128}$/.test(value);
@@ -22,14 +23,25 @@ export async function readManagedShare(env,row,epoch) {
   },key,hexToBytes(row.sealed_share)));
   try { return bytesToHex(share); } finally { share.fill(0); }
 }
-export async function manageRelay(env,action,p,actor){
+export async function manageRelay(env,action,p,actor,now=Math.floor(Date.now()/1000)){
   const storageReady=typeof env.THRESHOLD_MANAGEMENT_KEY==="string"&&/^[0-9a-f]{64}$/.test(env.THRESHOLD_MANAGEMENT_KEY);
   const db=env.THRESHOLD_DB;
   if(action==="status" && p && !Array.isArray(p) && Object.keys(p).length===0){
     const row=await relayManagedRow(db);
     const devices=row?(await db.prepare("SELECT device_id,subject,revoked_at FROM threshold_device WHERE vault_id=? ORDER BY device_id LIMIT 100")
       .bind(row.vault_id).all()).results:[];
-    return response(200,{phase:row?"active":"new",vaultId:row?.vault_id,epoch:row?.epoch,storageReady,devices});
+    const enrollmentEnabled=validEnrollmentOrigin(env.RELAY_ENROLLMENT_ORIGIN);
+    const pending=row&&enrollmentEnabled?await pendingEnrollments(db,row.vault_id,now):[];
+    return response(200,{phase:row?"active":"new",vaultId:row?.vault_id,epoch:row?.epoch,storageReady,devices,
+      enrollmentEnabled,pending});
+  }
+  if(action==="approve-enrollment"||action==="reject-enrollment"){
+    if(!validEnrollmentOrigin(env.RELAY_ENROLLMENT_ORIGIN))return err(404,"enrollment_disabled");
+    const row=await relayManagedRow(db);
+    if(!row || !p || Array.isArray(p) || Object.keys(p).sort().join(",")!==
+      (action==="approve-enrollment"?"code,requestId":"requestId"))return err(400,"invalid_request");
+    const ok=await decideEnrollment(db,action,row.vault_id,p.requestId,now,p.code);
+    return ok?response(200,{ok:true}):err(409,"enrollment_unavailable");
   }
   if(action!=="install"||!p||Array.isArray(p)||Object.keys(p).length!==4||!id(p.vaultId)||p.epoch!==1||
     !point(p.publicKey)||typeof p.relaySecret!=="string"||!/^[0-9a-f]{64}$/.test(p.relaySecret))return err(400,"invalid_configuration");

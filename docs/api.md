@@ -50,3 +50,5 @@ Relay側の管理APIから共有情報を操作することはできません。
 導入アプリとRelayを別オリジンにする場合、アプリのWorkerは、アプリで認証した本人の閲覧リクエストだけをService BindingでRelayへ送れます。アプリのAccess JWTやCookieは送らず、`signApplicationRead` が発行する閲覧専用の短命な署名を使います。署名は本人ID、閲覧ルート、送信する本文、送信元と宛先にひもづきます。Relayには `RELAY_READER_ORIGIN` と署名の公開鍵を `RELAY_READER_PUBLIC_JWK` に指定し、署名用の秘密鍵はアプリ側にだけ置きます。この経路から管理・承認・失効は実行できません。
 
 復旧した端末のブラウザは `/api/sharing/recovery-ready` に、復旧先として予約された端末の署名付き通知を送ります。通知だけでは共有元が変わらず、バックアップ・復旧キー・復号されたデータは送られません。
+
+共有サービスの `/api/sharing/relay-enroll` は、ログイン済みの登録端末が署名した申請を受け付けます。Relayの `ThresholdEnrollment` は非公開のService Bindingで、申請の受付だけを担当します。Relay管理者は `/api/threshold/manage/status` の承認待ち一覧を確認し、`/api/threshold/manage/approve-enrollment` に `{ requestId, code }`、却下は `/api/threshold/manage/reject-enrollment` に `{ requestId }` を送ります。どちらもRelayの管理者本人の認証が必要です。端末の登録承認では既存データを読めるようにならず、共有サービスでの閲覧許可とは別です。
