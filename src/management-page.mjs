@@ -102,6 +102,6 @@ export function managementAsset(path,role){
     "content-security-policy":"default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"};
   return path==="/manage.js"?new Response(browserAdmin+"("+JSON.stringify(errors)+");",
     {headers:{...headers,"content-type":"text/javascript; charset=utf-8"}})
-    :new Response(page(role==="sharing"?"Passkey Vault 共有管理":"Passkey Vault Relay 管理",role),
+    :new Response(page(role==="sharing"?"Passkey Vault 共有サービス｜管理者設定":"Passkey Vault Relay｜管理者設定",role),
       {headers:{...headers,"content-type":"text/html; charset=utf-8"}});
 }

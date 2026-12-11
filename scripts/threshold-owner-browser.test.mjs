@@ -112,6 +112,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
   await first.press("begin","初期設定を続けてください");
   await first.js('location.href="/devices"').catch(()=>{});
   await first.wait("この端末を登録してください");
+  assert.equal(await first.js("document.title"),"Passkey Vault 共有サービス｜端末管理");
   async function register(browser, expected) {
     await browser.press("register",[expected,"もう一度認証"]);
     if ((await browser.js("document.querySelector('output').textContent")).includes("もう一度認証")) {
@@ -171,6 +172,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
   await first.press("reserve","復旧先の端末で復旧画面を開いてください");
   const {recovery_device}=db.prepare("SELECT recovery_device FROM sharing_management WHERE slot=1").get();
   const next = await openChrome(t,origin+"/devices?recover=1","この端末を登録してください",flags);
+  assert.equal(await next.js("document.title"),"Passkey Vault 共有サービス｜端末の復旧");
   await register(next,"保存済みの復旧資料");
   assert.equal(await next.js('document.getElementById("shareSection").hidden'),true);
   await next.js('(() => { const input=document.getElementById("backup"); const files=new DataTransfer(); '+
