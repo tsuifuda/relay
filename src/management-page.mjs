@@ -1,28 +1,32 @@
 import { uiTheme } from "./ui-theme.mjs";
 const errors={enrollment_unavailable:"申請が期限切れか、すでに処理されています。先に状態を更新してください。",recovery_not_reported:"復旧先端末からの申請をまだ受け取っていません。",storage_key_missing:"初回のホスティング設定が必要です。",already_started:"初期設定は開始済みです。",already_active:"この保管庫は設定済みです。",
- already_configured:"Relayは設定済みです。上書きできません。",invalid_configuration:"Relay用の設定ファイルが正しくありません。",
- configuration_mismatch:"保管庫・世代・所有端末が一致しません。",revoke_owner_first:"まず紛失した所有端末を失効させてください。",
- unknown_recovery_device:"復旧先端末が登録されていません。",device_unavailable:"その端末は失効済みか未登録です。",not_ready:"今の状態ではこの操作はできません。"};
+ already_configured:"端末の登録承認は設定済みです。上書きできません。",invalid_configuration:"端末登録用の設定ファイルが正しくありません。",
+ configuration_mismatch:"保管庫・世代・所有端末が一致しません。",revoke_owner_first:"まず紛失した所有端末のアクセスを停止してください。",
+ unknown_recovery_device:"復旧先端末が登録されていません。",device_unavailable:"その端末はアクセス停止済みか未登録です。",not_ready:"今の状態ではこの操作はできません。"};
 const page=(title,role,peer)=>'<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><link rel="stylesheet" href="/manage.css"><main data-role="'+role+'"><header class="hero"><p class="eyebrow">'+title.slice(0,title.indexOf('｜'))+'</p><h1>'+title.slice(title.indexOf('｜')+1)+'</h1><p>'+
-(role==="sharing"?"端末への共有と、復旧先への切り替えを管理します。":"保管庫の設定、端末登録の承認と失効を行います。データの閲覧は端末管理画面で許可します。")+'</p></header>'+
+(role==="sharing"?"保管庫の初期設定と、登録済みの端末を失ったときの復旧を行います。日常のデータ共有は「この端末とデータの共有」で行います。":"新しい端末の登録を承認し、使わなくなった端末のアクセスを停止します。登録の承認だけでは、データは読めません。")+'</p></header>'+
 '<output id="notice" role="status">設定を確認中</output><p class="status" id="summary" role="status" hidden></p>'+
+'<nav class="operation-nav" aria-label="操作メニュー"><button id="reload">状態を更新</button>'+
+(role==="sharing"?'<a id="devices-link" href="/devices" class="button-link" hidden>この端末とデータの共有を開く</a>':"")+
+(peer?'<a class="button-link" href="'+peer+'">'+(role==="sharing"?"登録申請を確認":"復旧の設定を開く")+'</a>':"")+'</nav>'+
+'<p id="revoke-followup" class="inset" hidden>この端末からの閲覧と共有を止めるには、もう一方の画面でもアクセスを停止してください。'+
+(peer?' <a href="'+peer+'#devices-section">'+(role==="sharing"?"端末の登録承認でアクセスを停止":"保管庫の設定・復旧でアクセスを停止")+'</a>':role==="sharing"?" 端末の登録承認を担当する管理者に依頼してください。":"保管庫を管理する人に依頼してください。")+'</p>'+
 '<section id="begin-section" hidden><h2>保管庫を作る</h2><p>所有者本人が始める場合は空欄のまま進んでください。他の人が所有者の場合は、その人の認証サービスの利用者IDを指定します。</p><label>所有者の利用者ID（任意）<input id="owner-subject" autocomplete="off"></label> <button class="primary" id="begin">初期設定を開始</button></section>'+
-'<section id="activate-section" hidden><h2>共有サービスを有効にする</h2><p>本人確認済みの所有者から受け取った公開設定を選んでください。</p><label>共有サービス用の公開設定 <input type="file" id="activate-file" accept=".json,application/json"></label> <button class="primary" id="activate">公開設定を反映</button></section>'+
- '<section id="storage-section" hidden><h2>ホスティング時に一度だけ鍵を設定する</h2><p>導入担当者が、ここで生成した値をCloudflare Workerのシークレット <code>THRESHOLD_MANAGEMENT_KEY</code> に登録します。初期設定後に変更すると保管したRelayの持ち分を開けなくなります。復旧キーとは別です。</p><button class="primary" id="generate-key">設定用の鍵を生成してコピー</button> <input id="storage-key" hidden readonly autocomplete="off" aria-label="設定用の鍵"></section>'+
-'<section id="install-section" hidden><h2>Relayを有効にする</h2><p>Relay用の設定を選んでください。暗号化バックアップや復旧キーはここで使いません。</p><label>Relay用の設定 <input type="file" id="install-file" accept=".json,application/json"></label> <button class="primary" id="install">Relay設定を反映</button></section>'+
+'<section id="activate-section" hidden><h2>保管庫の公開設定を反映</h2><p>本人確認済みの所有者から受け取った公開設定を選んでください。</p><label>保管庫の公開設定 <input type="file" id="activate-file" accept=".json,application/json"></label> <button class="primary" id="activate">公開設定を反映</button></section>'+
+ '<section id="storage-section" hidden><h2>ホスティング時に一度だけ鍵を設定する</h2><p>導入担当者が、ここで生成した値をCloudflare Workerのシークレット <code>THRESHOLD_MANAGEMENT_KEY</code> に登録します。初期設定後に変更すると端末の登録承認に使う保管データを読み込めなくなります。復旧キーとは別です。</p><button class="primary" id="generate-key">設定用の鍵を生成してコピー</button> <input id="storage-key" hidden readonly autocomplete="off" aria-label="設定用の鍵"></section>'+
+'<section id="install-section" hidden><h2>端末の登録承認を有効にする</h2><p>端末登録用の設定を選んでください。暗号化バックアップや復旧キーはここで使いません。</p><label>端末登録用の設定 <input type="file" id="install-file" accept=".json,application/json"></label> <button class="primary" id="install">端末登録用の設定を反映</button></section>'+
 '<section id="approve-section" hidden><h2>端末登録を承認</h2><p>先に端末の本人を確認します。この操作では既存データの閲覧権限は渡りません。</p><label>端末の公開登録情報 <input type="file" id="approve-file" accept=".json,application/json"></label> <button class="primary" id="approve">端末登録を承認</button></section>'+
- '<section id="enrollment-section" hidden><h2>端末の登録申請</h2><p>表示名は目印です。手元の端末、または本人に確認した端末の照合コードと一致する場合に承認してください。この承認だけでは既存のデータを読めません。</p><p id="no-enrollments">承認待ちの端末はありません。</p><ul class="device-list" id="enrollment-list"></ul></section>'+
-'<section id="devices-section" hidden><h2>端末の状態と失効</h2><ul class="device-list" id="device-list"></ul></section>'+
-'<section id="reserve-section" hidden><h2>所有端末をすべて失った場合</h2><p>失くした端末はRelayと共有サービスの両方で失効させます。復旧キーは管理者に渡しません。</p><button class="primary" id="reserve">新しい端末での復旧を許可</button></section>'+
+ '<section id="enrollment-section" hidden><h2>承認待ちの申請</h2><p>表示名は目印です。手元の端末、または本人に確認した端末の照合コードと一致する場合に承認してください。この承認だけでは既存のデータを読めません。</p><p id="no-enrollments">承認待ちの端末はありません。</p><ul class="device-list" id="enrollment-list"></ul></section>'+
+'<section id="reserve-section" hidden><h2>端末をすべて失ったときの復旧</h2><p>失くした端末のアクセスは「端末の登録承認」と、この画面の両方で停止します。復旧キーは管理者に渡しません。</p><button class="primary" id="reserve">新しい端末での復旧を許可</button></section>'+
 '<section id="promote-section" hidden><h2>復旧先へ切り替える</h2><p>所有者に<a href="/devices?recover=1">端末の復旧画面</a>を案内し、端末での復旧後、ここに申請が表示されます。本人と端末を確認してから承認してください。</p><p id="recovery-request"></p><button class="primary" id="promote">この復旧先を承認</button></section>'+
+'<section id="devices-section" hidden><h2>端末一覧</h2><ul class="device-list" id="device-list"></ul></section>'+
 '<details id="vault-details" class="technical-details" hidden><summary>詳細情報</summary><dl class="identifier-list"><div><dt>保管庫ID</dt><dd><code id="vault-id"></code><button type="button" id="copy-vault-id">コピー</button></dd></div><div><dt>鍵の世代</dt><dd id="vault-epoch"></dd></div></dl><p id="vault-copy-status" role="status"></p></details>'+
-'<footer><p id="devices-link" hidden><a href="/devices" class="button-link">所有者用の端末管理画面</a></p><button id="reload">状態を更新</button>'+ (peer
-?'<a class="button-link" href="'+peer+'">'+(role==="sharing"?"Relayの管理者設定":"共有サービスの管理者設定")+'</a>':"") +'</footer></main><script defer src="/manage.js"></script></html>';
+'</main><script defer src="/manage.js"></script></html>';
 // Keep browser code out of the Worker bundler. It executes in a different realm.
 const browserAdmin = String.raw`(function browserAdmin(messages){
   const el=id=>document.getElementById(id),sharing=document.querySelector("main").dataset.role==="sharing";
   const base=sharing?"/api/sharing/manage/":"/api/threshold/manage/";
-  let busy=false,info,noticeTimer;
+  let busy=false,info,noticeTimer,didFollowLink=false;
   async function request(action,payload={}){
     const endpoint=!sharing&&["approve","revoke"].includes(action)?"/api/threshold/devices/"+action:base+action;
     const out=await fetch(endpoint,{method:"POST",redirect:"error",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
@@ -92,25 +96,30 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
       }
       return li;
     }));
-    show("devices",!!info.vaultId&&(info.phase==="active"||info.phase==="recovery"));
+    const devicesVisible=!!info.vaultId&&(info.phase==="active"||info.phase==="recovery");
+    show("devices",devicesVisible);
+    if(devicesVisible&&!didFollowLink&&typeof location!=="undefined"&&location.hash==="#devices-section"){
+      didFollowLink=true;
+      el("devices-section").scrollIntoView({block:"start"});
+    }
     show("reserve",sharing&&info.phase==="active");show("promote",sharing&&info.phase==="recovery");
     el("recovery-request").textContent=info.recoveryReady
       ?"復旧先の申請が届きました。本人: "+info.ownerSubject+" / 端末: "+info.recoveryDevice
       :"新しい端末からの申請を待っています。「状態を更新」で確認できます。";
     el("promote").disabled=!info.recoveryReady;
-    el("devices-link").hidden=!sharing||info.phase==="new";
+    if(sharing)el("devices-link").hidden=info.phase==="new";
     el("device-list").replaceChildren(...(info.devices??[]).map(row=>{
       const li=document.createElement("li"),b=document.createElement("button");
       deviceCard(li,{name:row.displayName,code:row.code,deviceId:row.device_id});
       if(row.revoked_at!==null){
-        const badge=document.createElement("span");badge.className="badge";badge.textContent="失効済み";li.append(badge);return li;
+        const badge=document.createElement("span");badge.className="badge";badge.textContent="アクセス停止済み";li.append(badge);return li;
       }
       b.className="danger";
-      b.textContent="この端末を失効";
+      b.textContent="この端末のアクセスを停止";
       b.onclick=()=>run(async()=>{
-        if(!confirm("このサービスで端末を失効させますか？\n"+(row.displayName?row.displayName+"\n":"")+(row.code?"照合コード: "+row.code:"端末ID: "+row.device_id)))return "";
+        if(!confirm("この画面で端末のアクセスを停止しますか？\n"+(row.displayName?row.displayName+"\n":"")+(row.code?"照合コード: "+row.code:"端末ID: "+row.device_id)))return "";
         await request("revoke",sharing?{deviceId:row.device_id}:{vaultId:info.vaultId,deviceId:row.device_id});
-        await refresh();return "この端末を失効させました。もう一方のサービスでも失効させてください。";
+        await refresh();el("revoke-followup").hidden=false;return "この画面で端末のアクセスを停止しました。";
       },b);
       li.append(b);return li;
     }));
@@ -168,10 +177,10 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
   el("begin").onclick=()=>run(async()=>{
     const ownerSubject=el("owner-subject").value.trim();
     await request("begin",ownerSubject?{ownerSubject}:{});
-    await refresh();return "所有者用の端末管理画面で初期設定を続けてください。";
+    await refresh();return "「この端末とデータの共有」で、所有者が初期設定を続けてください。";
   },el("begin"));
   el("reserve").onclick=()=>run(async()=>{
-    if(!confirm("本人を確認し、失った端末を両サービスで失効させましたか？"))return "";
+    if(!confirm("本人を確認し、失った端末を「端末の登録承認」と、この画面の両方でアクセスを停止しましたか？"))return "";
     await request("reserve");await refresh();return "復旧先の端末で復旧画面を開いてください。";
   },el("reserve"));
   el("promote").onclick=()=>run(async()=>{
@@ -199,6 +208,6 @@ export function managementAsset(path,role,peer){
   if(path==="/manage.css")return new Response(uiTheme,{headers:{...headers,"content-type":"text/css; charset=utf-8"}});
   return path==="/manage.js"?new Response(browserAdmin+"("+JSON.stringify(errors)+");",
     {headers:{...headers,"content-type":"text/javascript; charset=utf-8"}})
-    :new Response(page(role==="sharing"?"Passkey Vault 共有サービス｜管理者設定":"Passkey Vault Relay｜管理者設定",role,peer),
+    :new Response(page(role==="sharing"?"Passkey Vault｜保管庫の設定・復旧":"Passkey Vault｜端末の登録承認",role,peer),
       {headers:{...headers,"content-type":"text/html; charset=utf-8"}});
 }

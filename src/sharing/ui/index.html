@@ -2,14 +2,14 @@
 <html lang="ja">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Passkey Vault 共有サービス｜端末管理</title>
+<title>Passkey Vault｜この端末とデータの共有</title>
 <link rel="stylesheet" href="/devices.css">
 <script defer src="/devices.js"></script>
 <main>
 <header class="hero">
-<p class="eyebrow">Passkey Vault 共有サービス</p>
-<h1 id="screenName">端末管理</h1>
-<p>端末登録、閲覧の許可、端末の復旧を行います。</p>
+<p class="eyebrow">Passkey Vault</p>
+<h1 id="screenName">この端末とデータの共有</h1>
+<p>この端末の登録状況と、データを読めるかを確認できます。閲覧を許可できる人は、ここから新しい端末に共有します。</p>
 </header>
 <output role="status" id="status">接続を確認中</output>
 <section aria-labelledby="enrollment">
@@ -30,25 +30,25 @@
     </details>
     <button class="primary" id="sendRelayRequest" hidden disabled>端末登録を申請</button>
   </div>
-  <details id="registration" hidden><summary>Relay側の登録情報</summary>
-    <p>Relay管理者が端末の登録を承認します。データの閲覧許可は別です。</p>
+  <details id="registration" hidden><summary>端末の登録承認に必要な情報</summary>
+    <p>端末の登録を担当する管理者が端末の登録を承認します。データの閲覧許可は別です。</p>
     <pre id="registrationDetails"></pre>
     <p><a class="button-link" id="saveRegistration">端末の公開登録情報を保存</a></p>
   </details>
 </section>
 <section id="setupSection" hidden aria-labelledby="setup">
-  <h2 id="setup">初期設定（共有サービスの運用者向け）</h2>
+  <h2 id="setup">保管庫の初期設定（所有者向け）</h2>
   <p>保管庫を初めて作るときだけ使います。端末を失った場合は、新しい保管庫を作らず、バックアップファイルと復旧キーを使ってください。</p>
   <button class="primary" id="makeSetup" disabled>バックアップと設定ファイルを作る</button>
   <div id="setupDownloads" class="inset" hidden>
-    <p><a class="button-link" id="saveRelay">Relay用の設定を保存</a></p>
-    <p><a class="button-link" id="saveReference">共有サービス用の公開設定を保存</a></p>
+    <p><a class="button-link" id="saveRelay">端末登録用の設定を保存</a></p>
+    <p><a class="button-link" id="saveReference">保管庫の公開設定を保存</a></p>
     <p><a class="button-link" id="saveBackup">暗号化バックアップを保存</a></p>
     <label>復旧キー <input id="newKey" readonly autocomplete="off"></label>
     <button id="copyNewKey" disabled>復旧キーをコピー</button>
     <label><input type="checkbox" id="setupSaved"> 各ファイルを保存し、暗号化バックアップと復旧キーは別々に保管しました</label>
     <button class="primary" id="saveInitialShare" disabled>初期設定を完了</button>
-    <p>復旧キーは暗号化バックアップと別に保管します。RelayにはRelay用の設定だけを渡してください。</p>
+    <p>復旧キーは暗号化バックアップと別に保管します。「端末の登録承認」には端末登録用の設定だけを渡してください。</p>
   </div>
 </section>
 <section id="shareSection" hidden aria-labelledby="share">
@@ -67,7 +67,7 @@
 </section>
 <section id="promotionSection" hidden aria-labelledby="promotion">
   <h2 id="promotion">復旧した端末への切り替え</h2>
-  <p>表示された公開情報を共有サービスの運用者に渡してください。運用者が照合して切り替えるまでは、この端末から共有できません。</p>
+  <p>表示された公開情報を保管庫を管理する人に渡してください。運用者が照合して切り替えるまでは、この端末から共有できません。</p>
   <pre id="promotionDetails"></pre>
   <p><a class="button-link" id="savePromotion">復旧先の公開情報を保存</a></p>
 </section>
@@ -82,6 +82,6 @@
   <p id="deviceDetailsNotice" role="status"></p>
 </details>
 <footer><a id="backToApp" class="button-link" hidden>アプリに戻る</a>
-<a id="goToManage" href="/manage" class="button-link" hidden>共有サービスの管理者設定</a></footer>
+<a id="goToManage" href="/manage" class="button-link" hidden>保管庫の設定・復旧を開く</a></footer>
 </main>
 </html>

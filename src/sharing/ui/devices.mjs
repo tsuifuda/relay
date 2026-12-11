@@ -11,7 +11,7 @@ const setupUrls = [];
 const publicUrls = new Map();
 const recoveryMode = new URLSearchParams(location.search).get("recover") === "1";
 if (recoveryMode) {
-  document.title = "Passkey Vault 共有サービス｜端末の復旧";
+  document.title = "Passkey Vault｜端末の復旧";
   byId("screenName").textContent = "端末の復旧";
 }
 let initialKit;
@@ -137,7 +137,7 @@ async function readBackupFile() {
 async function loadSession() {
   const response = await fetch("/api/sharing/session", { method: "POST", credentials: "same-origin",
     redirect: "error", headers: { "content-type": "application/json" }, body: "{}" });
-  if (!response.ok) throw Error("共有サービスにサインインしてください");
+  if (!response.ok) throw Error("この画面にサインインしてください");
   return response.json();
 }
 async function refresh() {
@@ -161,7 +161,7 @@ async function refresh() {
   invalidateShare();
   if (identity.setupOnly && !identity.ownerDevice) {
     controls.register.disabled = true;
-    return "共有サービスの初期設定中です。";
+    return "保管庫の初期設定中です。";
   }
   if (!entry) return "この端末を登録してください。";
   // Proof and receiver keys are public. Never include private keys or PRF data.
@@ -335,7 +335,7 @@ const actions = {
       setEnrollment("not_requested",entered);
       if(error.status===400)throw Error("表示名はメールアドレス以外の48文字以内で入力してください。");
       if(error.status===429)throw Error("申請が多いため、時間をおいてもう一度試してください。");
-      if(error.status===409)throw Error("Relayの初期設定や申請状況を管理者に確認してください。");
+      if(error.status===409)throw Error("端末の登録承認の設定や申請状況を管理者に確認してください。");
       throw Error("端末登録を申請できませんでした。状態を更新してもう一度試してください。");
     }
   },
@@ -378,7 +378,7 @@ async function start() {
   if (!isSecureContext || !globalThis.PublicKeyCredential) throw Error("HTTPSとパスキーに対応したブラウザが必要です");
   identity = await loadSession();
 
-  if (recoveryMode && !identity.recoveryDevice) throw Error("共有サービスの運用者が復旧を許可していません");
+  if (recoveryMode && !identity.recoveryDevice) throw Error("保管庫を管理する人が復旧を許可していません");
   const key = "pv-device:" + identity.vaultId + ":" + identity.subject;
   const deviceId = recoveryMode ? identity.recoveryDevice
     : (identity.ownerDevice || localStorage.getItem(key) || crypto.randomUUID());

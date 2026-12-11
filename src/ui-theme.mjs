@@ -94,6 +94,9 @@ ul.device-list { list-style:none; margin:0; padding:0; }
 .device-list li:last-child { border:0; }
 .device-id { min-inline-size:0; overflow-wrap:anywhere; flex:1 1 14rem; font-size:.84rem; }
 .badge { display:inline-block; color:var(--muted); background:var(--inset); padding:.16rem .55rem; border:1px solid var(--line); border-radius:5rem; font-size:.82rem; }
+.operation-nav { display:flex; flex-wrap:wrap; gap:.45rem; margin-block:0 1.1rem; }
+.operation-nav > * { margin:0; }
+#revoke-followup { overflow-wrap:anywhere; }
 footer { display:flex; align-items:center; justify-content:space-between; gap:.75rem; flex-wrap:wrap; margin-block:1.15rem; }
 @media (max-width: 38rem) {
   section, .hero { border-radius:.9rem; }

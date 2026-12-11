@@ -134,11 +134,14 @@ test("sharing management screens set up, revoke and promote a new browser using 
     if(process.env.THRESHOLD_UI_CAPTURE)await writeFile(join(process.env.THRESHOLD_UI_CAPTURE,name+".png"),await browser.screenshot());
   }
   await layout(first,"sharing-manager-phone",390,844);
+  assert.equal(await first.js("document.querySelector('h1').textContent"),"保管庫の設定・復旧");
+  assert.equal(await first.js('document.getElementById("enrollment-section").hidden'),true);
+  assert.equal(await first.js('document.getElementById("revoke-followup").hidden'),true);
   await layout(first,"sharing-manager-desktop",1280,900);
   await first.press("begin","初期設定を続けてください");
   await first.js('location.href="/devices"').catch(()=>{});
   await first.wait("この端末を登録してください");
-  assert.equal(await first.js("document.title"),"Passkey Vault 共有サービス｜端末管理");
+  assert.equal(await first.js("document.title"),"Passkey Vault｜この端末とデータの共有");
   await layout(first,"devices-phone",390,844);
   assert.equal(await first.js('document.querySelector(".hero").innerText.includes("vault-")'),false);
   assert.equal(await first.js('document.getElementById("deviceDetails").open'),false);
@@ -249,15 +252,19 @@ test("sharing management screens set up, revoke and promote a new browser using 
   await reader.press("check","この端末はデータを開く準備ができています");
   assert.equal(await reader.js('document.getElementById("receive").hidden'),true);
   await relayAdmin.js('window.confirm=()=>true; [...document.querySelectorAll("#device-list li")].find(x=>x.textContent.includes("管理用iPhone")).querySelector("button.danger").click();');
-  await relayAdmin.wait("この端末を失効させました");
+  await relayAdmin.wait("この画面で端末のアクセスを停止しました");
+  assert.equal(await relayAdmin.js("document.querySelector('h1').textContent"),"端末の登録承認");
+  assert.equal(await relayAdmin.js('document.getElementById("reserve-section").hidden'),true);
+  assert.equal(await relayAdmin.js('document.getElementById("revoke-followup").hidden'),false);
+
   await first.js('location.href="/manage"').catch(()=>{});
   await first.wait("運用中");
   await first.js('window.confirm=()=>true; [...document.querySelectorAll("#device-list li")].find(x=>x.textContent.includes("管理用iPhone")).querySelector("button.danger").click();');
-  await first.wait("この端末を失効させました");
+  await first.wait("この画面で端末のアクセスを停止しました");
   await first.press("reserve","復旧先の端末で復旧画面を開いてください");
   const {recovery_device}=db.prepare("SELECT recovery_device FROM sharing_management WHERE slot=1").get();
   const next = await openChrome(t,origin+"/devices?recover=1","この端末を登録してください",flags);
-  assert.equal(await next.js("document.title"),"Passkey Vault 共有サービス｜端末の復旧");
+  assert.equal(await next.js("document.title"),"Passkey Vault｜端末の復旧");
   await register(next,"保存した暗号化バックアップと復旧キー");
   assert.equal(await next.js('document.getElementById("shareSection").hidden'),true);
   const setKey=(browser,value)=>browser.js('(() => { const key=document.getElementById("recoveryKey"); key.value='+
