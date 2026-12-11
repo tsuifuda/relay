@@ -60,3 +60,25 @@ if (new URL(request.url).pathname.startsWith("/api/relay/")) {
 元のRequestを転送するため、ブラウザのURL、Origin、Accessが付けた署名付きJWTを維持できます。別ホストにURLを書き換えたり、ユーザーIDを独自ヘッダーで渡して本人確認の代わりにしたりしません。RelayもJWTとOriginを検証します。アプリ側のデータAPIではアプリ自身で閲覧権限を検証します。
 
 未ログインの拒否、A・Bの権限、鍵の取得、アプリ側の暗号文の復号を別々に確認してください。ブラウザの管理画面を別ドメインに移す場合は、登録済みのパスキーをそのまま使えるとは限りません。
+
+### 閾値復号の共有サービス（開発ブランチ）
+
+共有サービスは `wrangler.sharing.jsonc` を使う独立 Worker です。Relay とは異なる
+管理権限・Access アプリ・D1 を使い、同じデプロイ資格情報を与えません。
+共有を許可するブラウザのコードも、Relay の管理者が更新できない配信元を使います。
+Relay DB、Relay の持ち分、端末の持ち分、復旧キーを共有 Worker に設定しません。
+
+- `SHARING_ORIGIN`: 共有用 HTTPS オリジン。アプリはここから共有 API と端末のパスキーを扱います。
+- `SHARING_ACCESS_TEAM_ORIGIN` / `SHARING_ACCESS_AUDIENCE`: 共有用 Access の発行元と Audience。Relay の Audience は流用しません。
+- `SHARING_DB`: 共有専用 D1。 `migrations-sharing` だけを適用します。
+- `SHARING_VAULT_ID` / `SHARING_EPOCH`: 独立した運用者が管理する保管庫 ID と現世代。
+- `SHARING_OWNER_SUBJECT` / `SHARING_OWNER_DEVICE` / `SHARING_OWNER_PROOF`: 信頼できる初期設定で照合した共有元の本人・端末 ID・端末の署名公開鍵。
+- `SHARING_REVOKER_SUBJECTS`: 共有サービスで失効だけを行える本人 ID の一覧。共有元の変更を許可する設定ではありません。
+
+初回は信頼できるブラウザで初期設定資料を生成し、Relay 用の設定と、別々に
+保管する暗号化バックアップ・復旧キーを分離します。復旧時は信頼できる現世代の
+参照情報と照合し、新しい端末へブラウザ内で持ち分を戻します。
+共有元を変更する場合は、独立した共有サービス側で新しい端末の公開鍵を照合し、
+明示的に設定し直します。端末の失効は Relay と共有サービスの両方に適用してください。
+公開前に、独立した配信と権限設定、両サービスの失効操作、復旧後の再登録を
+検証環境で通してから運用してください。
