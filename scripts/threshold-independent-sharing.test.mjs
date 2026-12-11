@@ -8,16 +8,18 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
-import { createThresholdDeviceProof } from "../packages/passkey-vault-sdk/src/threshold-device.mjs";
+import { registerThresholdRecord } from "../src/threshold/contribution.mjs";
+import { createThresholdDeviceProof, signThresholdRequest } from "../packages/passkey-vault-sdk/src/threshold-device.mjs";
 import { signThresholdSharingRequest } from "../packages/passkey-vault-sdk/src/threshold-sharing-request.mjs";
 import { createThresholdDeliverySender, createThresholdReceiver, openThresholdDelivery } from "../packages/passkey-vault-sdk/src/threshold-delivery.mjs";
 import { prepareThresholdDeviceShare } from "../packages/passkey-vault-sdk/src/threshold-share-device.mjs";
 import { protectThresholdShare } from "../packages/passkey-vault-sdk/src/threshold-unlock.mjs";
 import { createThresholdSharingClient } from "../packages/passkey-vault-sdk/src/threshold-sharing-client.mjs";
-import { createThresholdShare } from "../packages/passkey-vault-sdk/src/threshold.mjs";
+import { combineThresholdPublicShares, createThresholdShare, openThresholdRecord, sealThresholdRecord } from "../packages/passkey-vault-sdk/src/threshold.mjs";
 
 const origin = "https://sharing.example.invalid", issuer = "https://sharing-test.cloudflareaccess.com";
-const audience = "a".repeat(64), vaultId = "vault", epoch = 1;
+const audience = "a".repeat(64), relayAudience = "b".repeat(64), vaultId = "vault", epoch = 1;
+const relayOrigin = "https://relay.example.invalid";
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 test("independent sharing requires the pinned sharing device and addresses only the registered recipient", async t => {
@@ -26,20 +28,27 @@ test("independent sharing requires the pinned sharing device and addresses only 
   const jwt = (subject, aud = audience) => new SignJWT({ type: "app", email: "fixture@example.invalid" })
     .setProtectedHeader({ alg: "RS256", kid: "sharing" }).setIssuer(issuer).setAudience(aud)
     .setSubject(subject).setIssuedAt().setExpirationTime("5m").sign(auth.privateKey);
-  const [ownerToken, readerToken, revokerToken, relayAudienceToken] = await Promise.all([
-    jwt("owner"), jwt("reader"), jwt("revoker"), jwt("owner", "b".repeat(64)),
+  const [ownerToken, readerToken, revokerToken, relayAudienceToken, relayReader] = await Promise.all([
+    jwt("owner"), jwt("reader"), jwt("revoker"), jwt("owner", relayAudience), jwt("reader", relayAudience),
   ]);
   const output = await build({ stdin: { resolveDir: root, contents: `
     import { createSharingWorker } from "./src/sharing/worker.mjs";
     import { createLocalJWKSet } from "jose";
     export default createSharingWorker({ resolveKeys: createLocalJWKSet({ keys: [${JSON.stringify(jwk)}] }) });
   ` }, write: false, bundle: true, format: "esm", platform: "browser" });
+  const relayWorker = await build({ stdin: { resolveDir: root, contents: `
+    import { createThresholdWorker } from "./src/threshold/worker.mjs";
+    import { createLocalJWKSet } from "jose";
+    export default createThresholdWorker({ resolveKeys: createLocalJWKSet({ keys: [${JSON.stringify(jwk)}] }) });
+  ` }, write: false, bundle: true, format: "esm", platform: "browser" });
+  const relayShare = createThresholdShare(), share = createThresholdShare();
+  const vaultPublic = combineThresholdPublicShares(share.publicShare, relayShare.publicShare);
   const a = await createThresholdDeviceProof(), b = await createThresholdDeviceProof();
   const assets = await mkdtemp(join(tmpdir(), "passkey-sharing-assets-"));
   t.after(() => rm(assets, { recursive: true, force: true }));
   await buildSharingUI(assets);
   const mf = new Miniflare(convertV4MiniflareOptions({ workers: [{
-    name: "independent-sharing", modules: true, script: output.outputFiles[0].text, compatibilityDate: "2026-12-09",
+    name: "independent-sharing", routes: [origin + "/*"], modules: true, script: output.outputFiles[0].text, compatibilityDate: "2026-12-09",
     serviceBindings: { SHARING_ASSETS: async request => {
       const path = new URL(request.url).pathname;
       const types = { "/devices.html": "text/html; charset=utf-8", "/devices.js": "text/javascript", "/devices.css": "text/css" };
@@ -52,11 +61,26 @@ test("independent sharing requires the pinned sharing device and addresses only 
       SHARING_VAULT_ID: vaultId, SHARING_EPOCH: "1", SHARING_OWNER_SUBJECT: "owner", SHARING_OWNER_DEVICE: "a",
       SHARING_OWNER_PROOF: a.proofKey, SHARING_REVOKER_SUBJECTS: "revoker",
     },
+  }, {
+    name: "isolated-threshold-relay", routes: [relayOrigin + "/*"], modules: true,
+    script: relayWorker.outputFiles[0].text, compatibilityDate: "2026-12-09",
+    d1Databases: ["THRESHOLD_DB"], bindings: {
+      THRESHOLD_VAULT_ID: vaultId, THRESHOLD_RELAY_SHARE: relayShare.secret,
+      ENABLE_THRESHOLD_EXPERIMENT: "1", ACCESS_TEAM_ORIGIN: issuer, RELAY_ACCESS_ORIGIN: relayOrigin,
+      ACCESS_AUDIENCE: relayAudience, RELAY_APPROVER_SUBJECTS: "owner",
+    },
   }] }));
   t.after(() => mf.dispose());
   const db = await mf.getD1Database("SHARING_DB", "independent-sharing");
   const sql = await readFile(new URL("../migrations-sharing/0001_device_sharing.sql", import.meta.url), "utf8");
   for (const part of sql.trim().split(/;\s*(?=CREATE)/)) await db.prepare(part).run();
+  const relayDb = await mf.getD1Database("THRESHOLD_DB", "isolated-threshold-relay");
+  const relaySql = await readFile(new URL("../migrations-threshold/0001_threshold.sql", import.meta.url), "utf8");
+  for (const part of relaySql.trim().split(/;\s*(?=CREATE)/)) await relayDb.prepare(part).run();
+  const relayRequest = (action, body, token = relayReader) => mf.dispatchFetch(relayOrigin + "/api/threshold/" + action, {
+    method: "POST", headers: { origin: relayOrigin, "content-type": "application/json", "Cf-Access-Jwt-Assertion": token },
+    body: JSON.stringify(body),
+  });
   const page = (path, token) => mf.dispatchFetch(origin + path, { headers: { "Cf-Access-Jwt-Assertion": token } });
   assert.equal((await page("/devices", relayAudienceToken)).status, 401);
   const managementPage = await page("/devices", ownerToken);
@@ -90,13 +114,21 @@ test("independent sharing requires the pinned sharing device and addresses only 
   assert.equal((await request("register", registerA, ownerToken)).status, 200);
   assert.equal((await request("register", registerB, readerToken)).status, 200);
   assert.equal((await request("targets", await sign(b, "reader", "b", "targets"), readerToken)).status, 403);
+  const relayEnrollment = { vaultId, deviceId: "b", subject: "reader", proofKey: b.proofKey,
+    deliveryKey: readerKey.recipientPublic };
+  assert.equal((await relayRequest("devices/approve", relayEnrollment, ownerToken)).status, 401);
+  assert.equal((await relayRequest("devices/approve", relayEnrollment, relayAudienceToken)).status, 200);
+  const record = await sealThresholdRecord(vaultPublic, "legacy", "元の架空ログ");
+  assert.equal(await registerThresholdRecord(relayDb, { vaultId, recordId: "legacy", enc: record.enc }, vaultId), true);
+  const prove = () => signThresholdRequest(b.privateKey, { vaultId, deviceId: "b", subject: "reader",
+    recordId: "legacy", enc: record.enc, epoch, now: Math.floor(Date.now() / 1000) });
   const askB = () => sign(b, "reader", "b", "delivery");
   assert.equal((await request("delivery", await askB(), readerToken)).status, 403, "registration does not deliver a share");
   const targets = await request("targets", await sign(a, "owner", "a", "targets"), ownerToken);
   assert.equal(targets.status, 200);
   const [target] = (await targets.json()).targets;
   assert.deepEqual(target, { vaultId, deviceId: "b", epoch, subject: "reader", recipientPublic: readerKey.recipientPublic });
-  const share = createThresholdShare(), sender = await createThresholdDeliverySender();
+  const sender = await createThresholdDeliverySender();
   const secured = await protectThresholdShare(owner, share.secret, credentials(7));
   const packet = await prepareThresholdDeviceShare({ ...owner, publicShare: share.publicShare },
     secured, target, sender.keyPair)(credentials(7));
@@ -117,7 +149,14 @@ test("independent sharing requires the pinned sharing device and addresses only 
       openThresholdDelivery(reader, readerKey, packet, sender, provider) }),
   }, fetcher: (url, input) => request(url.split("/").at(-1), JSON.parse(input.body), readerToken) });
   assert.deepEqual(await readerClient.register(reader), { registered: true });
-  assert.equal(await (await readerClient.prepareReceive(reader))(credentials(8)), share.secret);
+  const localShare = await (await readerClient.prepareReceive(reader))(credentials(8));
+  assert.equal(localShare, share.secret);
+  const contribution = await relayRequest("contribute", await prove());
+  assert.equal(contribution.status, 200);
+  assert.equal(await openThresholdRecord(vaultPublic, "legacy", record, localShare,
+    (await contribution.json()).contribution), "元の架空ログ");
+  assert.equal((await relayRequest("devices/revoke", { vaultId, deviceId: "b" }, relayAudienceToken)).status, 200);
+  assert.equal((await relayRequest("contribute", await prove())).status, 403, "revocation stops subsequent reads");
   assert.equal((await request("revoke", { vaultId, deviceId: "b" }, revokerToken)).status, 200);
   assert.equal((await request("delivery", await askB(), readerToken)).status, 403);
   assert.equal((await request("register", registerB, readerToken)).status, 403);
