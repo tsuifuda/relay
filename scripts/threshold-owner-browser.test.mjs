@@ -125,7 +125,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
   const first = await openChrome(t,origin+"/manage","未設定",flags);
   async function layout(browser,name,width,height){
     await browser.viewport(width,height);
-    assert.equal(await browser.js("document.documentElement.scrollWidth===window.innerWidth"),true);
+    assert.equal(await browser.js("document.documentElement.scrollWidth===document.documentElement.clientWidth"),true);
     assert.equal(await browser.js("getComputedStyle(document.querySelector('.hero')).borderRadius"),width<=608?"14.4px":"20px");
     if(process.env.THRESHOLD_UI_CAPTURE)await writeFile(join(process.env.THRESHOLD_UI_CAPTURE,name+".png"),await browser.screenshot());
   }
@@ -136,6 +136,14 @@ test("sharing management screens set up, revoke and promote a new browser using 
   await first.wait("この端末を登録してください");
   assert.equal(await first.js("document.title"),"Passkey Vault 共有サービス｜端末管理");
   await layout(first,"devices-phone",390,844);
+  assert.equal(await first.js('document.querySelector(".hero").innerText.includes("vault-")'),false);
+  assert.equal(await first.js('document.getElementById("deviceDetails").open'),false);
+  await first.js('document.getElementById("deviceDetails").open=true');
+  assert.match(await first.js('document.getElementById("detailVault").textContent'),/^vault-/);
+  assert.ok(await first.js('document.getElementById("detailDevice").textContent'));
+  await layout(first,"devices-details-narrow",320,800);
+  await first.js('document.getElementById("deviceDetails").open=false');
+
   assert.ok(await first.js("document.getElementById('register').getBoundingClientRect().height>=44"));
   async function register(browser, expected) {
     await browser.press("register",[expected,"もう一度認証"]);
@@ -202,7 +210,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
     assert.ok(await relayAdmin.js('document.querySelector("#enrollment-list").textContent.includes('+JSON.stringify(email)+')'));
     assert.equal(await relayAdmin.js('document.getElementById("approve-section").hidden'),true);
     await relayAdmin.js('window.confirm=()=>true; document.querySelector("#enrollment-list button.primary").click();');
-    await relayAdmin.wait("端末登録を承認しました。閲覧の共有許可は別です。");
+    await relayAdmin.wait("端末登録を承認しました。データの閲覧許可は別です。");
     assert.ok(await relayAdmin.js('document.querySelector("#device-list").textContent.includes('+JSON.stringify(code)+')'));
     assert.ok(await relayAdmin.js('document.querySelector("#device-list").textContent.includes('+JSON.stringify(email)+')'));
   }
@@ -215,7 +223,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
   await first.press("check","この端末はデータを開く準備ができています");
   assert.equal(await first.js("document.querySelectorAll('#targetList input').length"),0);
   await approveFromList(reader,"reader@example.invalid");
-  await reader.press("check","データの閲覧が許可されるまで");
+  await reader.press("check","閲覧許可待ち");
   assert.equal(await reader.js('document.getElementById("receive").hidden'),true);
   const readerCode=await reader.js('document.getElementById("relayRequestCode").textContent');
   await first.press("check","この端末はデータを開く準備ができています");
@@ -231,17 +239,17 @@ test("sharing management screens set up, revoke and promote a new browser using 
   await reader.press("receive","閲覧設定が完了しました。この端末で暗号化されたデータを開けます。");
   await reader.press("check","この端末はデータを開く準備ができています");
   assert.equal(await reader.js('document.getElementById("receive").hidden'),true);
-  await relayAdmin.js('window.confirm=()=>true; [...document.querySelectorAll("#device-list li")].find(x=>x.textContent.includes("owner@example.invalid")||x.textContent.startsWith("owner /")).querySelector("button").click();');
+  await relayAdmin.js('window.confirm=()=>true; [...document.querySelectorAll("#device-list li")].find(x=>x.textContent.includes("owner@example.invalid")||x.textContent.startsWith("owner")).querySelector("button.danger").click();');
   await relayAdmin.wait("この端末を失効させました");
   await first.js('location.href="/manage"').catch(()=>{});
   await first.wait("運用中");
-  await first.js('window.confirm=()=>true; [...document.querySelectorAll("#device-list li")].find(x=>x.textContent.includes("owner@example.invalid")||x.textContent.startsWith("owner /")).querySelector("button").click();');
+  await first.js('window.confirm=()=>true; [...document.querySelectorAll("#device-list li")].find(x=>x.textContent.includes("owner@example.invalid")||x.textContent.startsWith("owner")).querySelector("button.danger").click();');
   await first.wait("この端末を失効させました");
   await first.press("reserve","復旧先の端末で復旧画面を開いてください");
   const {recovery_device}=db.prepare("SELECT recovery_device FROM sharing_management WHERE slot=1").get();
   const next = await openChrome(t,origin+"/devices?recover=1","この端末を登録してください",flags);
   assert.equal(await next.js("document.title"),"Passkey Vault 共有サービス｜端末の復旧");
-  await register(next,"保存したバックアップファイルと復旧キー");
+  await register(next,"保存した暗号化バックアップと復旧キー");
   assert.equal(await next.js('document.getElementById("shareSection").hidden'),true);
   const setKey=(browser,value)=>browser.js('(() => { const key=document.getElementById("recoveryKey"); key.value='+
     JSON.stringify(value)+'; key.dispatchEvent(new Event("input")); })()');

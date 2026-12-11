@@ -7,10 +7,9 @@
 <script defer src="/devices.js"></script>
 <main>
 <header class="hero">
-<p class="eyebrow">データの保護とアクセス管理</p>
-<h1 id="pageTitle">Passkey Vault 共有サービス｜<span class="screen-name" id="screenName">端末管理</span></h1>
-<p>この画面では、端末の登録、データの共有、端末の復旧を行います。</p>
-<p id="identity" class="mono"></p>
+<p class="eyebrow">Passkey Vault 共有サービス</p>
+<h1 id="screenName">端末管理</h1>
+<p>端末登録、閲覧の許可、端末の復旧を行います。</p>
 </header>
 <output role="status" id="status">接続を確認中</output>
 <section aria-labelledby="enrollment">
@@ -39,8 +38,8 @@
     <p><a class="button-link" id="saveBackup">暗号化バックアップを保存</a></p>
     <label>復旧キー <input id="newKey" readonly autocomplete="off"></label>
     <button id="copyNewKey" disabled>復旧キーをコピー</button>
-    <label><input type="checkbox" id="setupSaved"> 各ファイルを保存し、バックアップファイルと復旧キーは別々に保管しました</label>
-    <button class="primary" id="saveInitialShare" disabled>パスキーで初回設定を完了</button>
+    <label><input type="checkbox" id="setupSaved"> 各ファイルを保存し、暗号化バックアップと復旧キーは別々に保管しました</label>
+    <button class="primary" id="saveInitialShare" disabled>初期設定を完了</button>
     <p>復旧キーは暗号化バックアップと別に保管します。RelayにはRelay用の設定だけを渡してください。</p>
   </div>
 </section>
@@ -52,11 +51,11 @@
   <button class="primary" id="send" hidden disabled>この端末に共有</button>
 </section>
 <section id="recoverSection" hidden aria-labelledby="recover">
-  <h2 id="recover">バックアップファイルと復旧キーで端末を復旧</h2>
+  <h2 id="recover">暗号化バックアップと復旧キーで端末を復旧</h2>
   <p>暗号化バックアップと、それに対応する復旧キーを使います。復旧キーはサーバーには送られません。</p>
-  <label>バックアップ <input type="file" id="backup" accept=".json,application/json"></label>
+  <label>暗号化バックアップ <input type="file" id="backup" accept=".json,application/json"></label>
   <label>復旧キー <input id="recoveryKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-  <button class="primary" id="recoverOwner" disabled>パスキーで復旧</button>
+  <button class="primary" id="recoverOwner" disabled>復旧する</button>
 </section>
 <section id="promotionSection" hidden aria-labelledby="promotion">
   <h2 id="promotion">復旧した端末への切り替え</h2>
@@ -64,6 +63,16 @@
   <pre id="promotionDetails"></pre>
   <p><a class="button-link" id="savePromotion">復旧先の公開情報を保存</a></p>
 </section>
+<details id="deviceDetails" class="technical-details" hidden>
+  <summary>詳細情報</summary>
+  <p>管理者への問い合わせや、設定の照合に使う内部IDです。端末の承認・共有には照合コードを使います。</p>
+  <dl class="identifier-list">
+    <div><dt>保管庫ID</dt><dd><code id="detailVault"></code><button type="button" data-copy="detailVault" aria-label="保管庫IDをコピー">コピー</button></dd></div>
+    <div><dt>端末ID</dt><dd><code id="detailDevice"></code><button type="button" data-copy="detailDevice" aria-label="端末IDをコピー">コピー</button></dd></div>
+    <div><dt>利用者ID</dt><dd><code id="detailSubject"></code><button type="button" data-copy="detailSubject" aria-label="利用者IDをコピー">コピー</button></dd></div>
+  </dl>
+  <p id="deviceDetailsNotice" role="status"></p>
+</details>
 <footer><a id="backToApp" class="button-link" hidden>アプリに戻る</a>
 <a id="goToManage" href="/manage" class="button-link" hidden>共有サービスの管理者設定</a></footer>
 </main>

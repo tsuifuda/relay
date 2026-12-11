@@ -1,5 +1,4 @@
 /* The common theme is added by build-sharing-ui. */
-#identity { color:var(--hero-muted); font-size:.79rem; overflow-wrap:anywhere; }
 #status { margin-block:1rem; }
 #setupDownloads p:has(a) { margin:.4rem 0; }
 #newKey, #recoveryKey { font-family:ui-monospace, SFMono-Regular, monospace; }

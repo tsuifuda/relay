@@ -78,12 +78,12 @@ test("separate Access administrators can initialize and recover a vault via mana
   assert.equal(relayPage.status,200);
   const relayHtml=await relayPage.text();
   assert.match(relayHtml,/<title>Passkey Vault Relay｜管理者設定<\/title>/);
-  assert.match(relayHtml,/<h1>Passkey Vault Relay｜<span class="screen-name">管理者設定<\/span><\/h1>/);
+  assert.match(relayHtml,/<p class="eyebrow">Passkey Vault Relay<\/p><h1>管理者設定<\/h1>/);
   assert.match(relayHtml,/Relay設定を反映/);
   const sharingHtml=await(await page("sharing","/manage",sharingAdmin)).text();
   assert.ok(sharingHtml.includes(rOrigin+"/manage"));
   assert.match(sharingHtml,/<title>Passkey Vault 共有サービス｜管理者設定<\/title>/);
-  assert.match(sharingHtml,/<h1>Passkey Vault 共有サービス｜<span class="screen-name">管理者設定<\/span><\/h1>/);
+  assert.match(sharingHtml,/<p class="eyebrow">Passkey Vault 共有サービス<\/p><h1>管理者設定<\/h1>/);
   const script=await page("sharing","/manage.js",sharingAdmin);
   assert.equal(script.status,200);
   const source=await script.text();

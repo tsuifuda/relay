@@ -3,18 +3,19 @@ const errors={enrollment_unavailable:"申請が期限切れか、すでに処理
  already_configured:"Relayは設定済みです。上書きできません。",invalid_configuration:"Relay用の設定ファイルが正しくありません。",
  configuration_mismatch:"保管庫・世代・所有端末が一致しません。",revoke_owner_first:"まず紛失した所有端末を失効させてください。",
  unknown_recovery_device:"復旧先端末が登録されていません。",device_unavailable:"その端末は失効済みか未登録です。",not_ready:"今の状態ではこの操作はできません。"};
-const page=(title,role,peer)=>'<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><link rel="stylesheet" href="/manage.css"><main data-role="'+role+'"><header class="hero"><p class="eyebrow">管理者コンソール</p><h1>'+title.slice(0,title.indexOf('｜')+1)+'<span class="screen-name">'+title.slice(title.indexOf('｜')+1)+'</span></h1><p>'+
-(role==="sharing"?"端末への共有と、復旧先への切り替えを管理します。":"保管庫の設定、端末登録の承認と失効を行います。閲覧の共有は別の画面で許可します。")+'</p></header>'+
+const page=(title,role,peer)=>'<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><link rel="stylesheet" href="/manage.css"><main data-role="'+role+'"><header class="hero"><p class="eyebrow">'+title.slice(0,title.indexOf('｜'))+'</p><h1>'+title.slice(title.indexOf('｜')+1)+'</h1><p>'+
+(role==="sharing"?"端末への共有と、復旧先への切り替えを管理します。":"保管庫の設定、端末登録の承認と失効を行います。データの閲覧は端末管理画面で許可します。")+'</p></header>'+
 '<output id="notice" role="status">設定を確認中</output><p class="status" id="summary" role="status" hidden></p>'+
-'<section id="begin-section" hidden><h2>保管庫を作る</h2><p>所有者本人が始める場合は空欄のまま進んでください。他の人が所有者の場合は、その人のAccess本人IDを指定します。</p><label>所有者の本人ID（任意）<input id="owner-subject" autocomplete="off"></label> <button class="primary" id="begin">初期設定を開始</button></section>'+
+'<section id="begin-section" hidden><h2>保管庫を作る</h2><p>所有者本人が始める場合は空欄のまま進んでください。他の人が所有者の場合は、その人の認証サービスの利用者IDを指定します。</p><label>所有者の利用者ID（任意）<input id="owner-subject" autocomplete="off"></label> <button class="primary" id="begin">初期設定を開始</button></section>'+
 '<section id="activate-section" hidden><h2>共有サービスを有効にする</h2><p>本人確認済みの所有者から受け取った公開設定を選んでください。</p><label>共有サービス用の公開設定 <input type="file" id="activate-file" accept=".json,application/json"></label> <button class="primary" id="activate">公開設定を反映</button></section>'+
  '<section id="storage-section" hidden><h2>ホスティング時に一度だけ鍵を設定する</h2><p>導入担当者が、ここで生成した値をCloudflare Workerのシークレット <code>THRESHOLD_MANAGEMENT_KEY</code> に登録します。初期設定後に変更すると保管したRelayの持ち分を開けなくなります。復旧キーとは別です。</p><button class="primary" id="generate-key">設定用の鍵を生成してコピー</button> <input id="storage-key" hidden readonly autocomplete="off" aria-label="設定用の鍵"></section>'+
 '<section id="install-section" hidden><h2>Relayを有効にする</h2><p>Relay用の設定を選んでください。暗号化バックアップや復旧キーはここで使いません。</p><label>Relay用の設定 <input type="file" id="install-file" accept=".json,application/json"></label> <button class="primary" id="install">Relay設定を反映</button></section>'+
-'<section id="approve-section" hidden><h2>端末登録を承認</h2><p>先に端末の本人を確認します。この操作では既存データの閲覧権限は渡りません。</p><label>端末の公開登録情報 <input type="file" id="approve-file" accept=".json,application/json"></label> <button class="primary" id="approve">端末を承認</button></section>'+
+'<section id="approve-section" hidden><h2>端末登録を承認</h2><p>先に端末の本人を確認します。この操作では既存データの閲覧権限は渡りません。</p><label>端末の公開登録情報 <input type="file" id="approve-file" accept=".json,application/json"></label> <button class="primary" id="approve">端末登録を承認</button></section>'+
  '<section id="enrollment-section" hidden><h2>端末の登録申請</h2><p>本人のログイン情報と、端末に出る照合コードを確認してから承認します。この承認だけでは既存のデータを読めません。</p><p id="no-enrollments">承認待ちの端末はありません。</p><ul class="device-list" id="enrollment-list"></ul></section>'+
 '<section id="devices-section" hidden><h2>端末の状態と失効</h2><ul class="device-list" id="device-list"></ul></section>'+
 '<section id="reserve-section" hidden><h2>所有端末をすべて失った場合</h2><p>失くした端末はRelayと共有サービスの両方で失効させます。復旧キーは管理者に渡しません。</p><button class="primary" id="reserve">新しい端末での復旧を許可</button></section>'+
 '<section id="promote-section" hidden><h2>復旧先へ切り替える</h2><p>所有者に<a href="/devices?recover=1">端末の復旧画面</a>を案内し、端末での復旧後、ここに申請が表示されます。本人と端末を確認してから承認してください。</p><p id="recovery-request"></p><button class="primary" id="promote">この復旧先を承認</button></section>'+
+'<details id="vault-details" class="technical-details" hidden><summary>詳細情報</summary><dl class="identifier-list"><div><dt>保管庫ID</dt><dd><code id="vault-id"></code><button type="button" id="copy-vault-id">コピー</button></dd></div><div><dt>鍵の世代</dt><dd id="vault-epoch"></dd></div></dl><p id="vault-copy-status" role="status"></p></details>'+
 '<footer><p id="devices-link" hidden><a href="/devices" class="button-link">所有者用の端末管理画面</a></p><button id="reload">状態を更新</button>'+ (peer
 ?'<a class="button-link" href="'+peer+'">'+(role==="sharing"?"Relayの管理者設定":"共有サービスの管理者設定")+'</a>':"") +'</footer></main><script defer src="/manage.js"></script></html>';
 // Keep browser code out of the Worker bundler. It executes in a different realm.
@@ -30,11 +31,43 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     return body;
   }
   const show=(id,on)=>{el(id+"-section").hidden=!on;};
+  const node=(tag,className,content)=>{
+    const item=document.createElement(tag);
+    if(className)item.className=className;
+    if(content)item.textContent=content;
+    return item;
+  };
+  async function copy(value,notice){
+    try{await navigator.clipboard.writeText(value.textContent);notice.textContent="IDをコピーしました。";}
+    catch{
+      const range=document.createRange();range.selectNodeContents(value);
+      const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
+      notice.textContent="選択したIDを手動でコピーしてください。";
+    }
+  }
+  function deviceCard(li,{name,code,deviceId,expiresAt}){
+    const card=node("div","device-card");
+    card.append(node("strong","device-name",name||"登録端末"));
+    if(code)card.append(node("p","", "照合コード: "+code));
+    if(expiresAt)card.append(node("p","muted","申請期限: "+new Date(expiresAt*1000).toLocaleString("ja-JP")));
+    const details=node("details","technical-details"), id=node("code",null,deviceId);
+    const copyButton=node("button",null,"コピー"), copyStatus=node("p","", "");
+    copyStatus.setAttribute("role","status");
+    copyButton.setAttribute("aria-label","端末IDをコピー");
+    copyButton.onclick=()=>copy(id,copyStatus);
+    details.append(node("summary",null,"端末ID"),id,copyButton,copyStatus);
+    card.append(details);
+    li.append(card);
+  }
+  el("copy-vault-id").onclick=()=>copy(el("vault-id"),el("vault-copy-status"));
   async function refresh(){
     info=await request("status");
     const labels={new:"未設定",setup:"初期設定中",active:"運用中",recovery:"新しい端末で復旧中"};
     el("summary").hidden=false;
-    el("summary").textContent=labels[info.phase]+(info.vaultId?" / "+info.vaultId+" / 世代 "+info.epoch:"");
+    el("summary").textContent=labels[info.phase]??"状態を確認できません";
+    el("vault-details").hidden=!info.vaultId;
+    el("vault-id").textContent=info.vaultId??"";
+    el("vault-epoch").textContent=info.epoch??"";
     show("begin",sharing&&info.phase==="new");show("activate",sharing&&info.phase==="setup");
     show("storage",!sharing&&info.phase==="new"&&!info.storageReady);
     show("install",!sharing&&info.phase==="new"&&info.storageReady);
@@ -43,20 +76,17 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     const queue=info.pending??[];
     el("no-enrollments").hidden=queue.length>0;
     el("enrollment-list").replaceChildren(...queue.map(row=>{
-      const li=document.createElement("li"), label=document.createElement("span");
-      label.className="device-id";
-      label.textContent=row.email+" / 照合コード: "+row.code+" / 端末: "+row.deviceId+
-        " / 期限: "+new Date(row.expiresAt*1000).toLocaleString("ja-JP");
-      li.append(label);
-      for(const [action,caption] of [["approve-enrollment","登録を承認"],["reject-enrollment","却下"]]){
+      const li=node("li");
+      deviceCard(li,{name:row.email,code:row.code,deviceId:row.deviceId,expiresAt:row.expiresAt});
+      for(const [action,caption] of [["approve-enrollment","端末登録を承認"],["reject-enrollment","却下"]]){
         const b=document.createElement("button");
         b.className=action==="approve-enrollment"?"primary":"danger";
         b.textContent=caption;
         b.onclick=()=>run(async()=>{
-          if(!confirm(caption+"しますか？\n本人: "+row.email+"\n端末の照合コード: "+row.code))return "";
+          if(!confirm(caption+"しますか？\n本人: "+row.email+"\n照合コード: "+row.code))return "";
           await request(action,action==="approve-enrollment"?{requestId:row.id,code:row.code}:{requestId:row.id});
           await refresh();
-          return action==="approve-enrollment"?"端末登録を承認しました。閲覧の共有許可は別です。":"端末登録の申請を却下しました。";
+          return action==="approve-enrollment"?"端末登録を承認しました。データの閲覧許可は別です。":"端末登録の申請を却下しました。";
         },b);
         li.append(b);
       }
@@ -71,17 +101,14 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     el("devices-link").hidden=!sharing||info.phase==="new";
     el("device-list").replaceChildren(...(info.devices??[]).map(row=>{
       const li=document.createElement("li"),b=document.createElement("button");
-      const label=document.createElement("span");
-      label.className="device-id mono";
-      label.textContent=(row.email??row.subject)+(row.code?" / 照合コード: "+row.code:"")+" / 端末: "+row.device_id;
-      li.append(label);
+      deviceCard(li,{name:row.email??row.subject,code:row.code,deviceId:row.device_id});
       if(row.revoked_at!==null){
         const badge=document.createElement("span");badge.className="badge";badge.textContent="失効済み";li.append(badge);return li;
       }
       b.className="danger";
       b.textContent="この端末を失効";
       b.onclick=()=>run(async()=>{
-        if(!confirm("このサービスで端末 "+row.device_id+" を失効させますか？"))return "";
+        if(!confirm("このサービスで端末を失効させますか？\n"+(row.email?row.email+"\n":"")+(row.code?"照合コード: "+row.code:"端末ID: "+row.device_id)))return "";
         await request("revoke",sharing?{deviceId:row.device_id}:{vaultId:info.vaultId,deviceId:row.device_id});
         await refresh();return "この端末を失効させました。もう一方のサービスでも失効させてください。";
       },b);
@@ -124,7 +151,7 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     let p;try{p=JSON.parse(await file.text());}catch{throw Error("JSONファイルを読み込めませんでした。");}
     if(!exact(p,allowedFiles[id]) || (id==="activate" &&
       !exact(p.reference,["vaultId","epoch","publicKey","publicShare","relayPublic"]))) {
-      throw Error("別の種類の資料です。復旧資料は送信しません。");
+      throw Error("別の種類の資料です。暗号化バックアップや復旧キーは送信しません。");
     }
     await request(id,p);input.value="";await refresh();return "反映しました。";
   },el(id));

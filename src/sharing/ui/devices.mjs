@@ -167,7 +167,7 @@ async function refresh() {
     const hasShare = await devices.deviceEpoch(device) > 0;
     controls.makeSetup.disabled = hasShare || setupUrls.length > 0;
     if (hasShare) return "この端末の初期設定は済んでいます。管理者による有効化を待っています。";
-    return "バックアップファイルと復旧キーを作成し、別々に保管してください。";
+    return "暗号化バックアップと復旧キーを作成し、別々に保管してください。";
   }
   byId("setupSection").hidden = true;
   await client.register(device);
@@ -204,11 +204,11 @@ async function refresh() {
   else await renderTargets([]);
   if (isCandidate) return localEpoch === identity.epoch
     ? "この端末での復旧が済みました。管理者の確認を待っています。"
-    : "保存したバックアップファイルと復旧キーを使って、この端末を復旧してください。";
+    : "保存した暗号化バックアップと復旧キーを使って、この端末を復旧してください。";
   if (!isOwner && localEpoch < identity.epoch) {
     if(relayState&&relayState!=="approved")return "";
     try { pendingReceive = await client.prepareReceive(device, identity.epoch); }
-    catch (e) { if (e.status === 403) return "端末登録済み。データの閲覧が許可されるまでお待ちください。"; throw e; }
+    catch (e) { if (e.status === 403) return "端末登録済み。閲覧許可待ちです。"; throw e; }
     controls.receive.hidden = false;
     controls.receive.disabled = false;
     return "この端末での閲覧が許可されました。";
@@ -311,12 +311,12 @@ const actions = {
   async recoverOwner() {
     const keyInput=byId("recoveryKey");
     const key=keyInput.value.trim().toLowerCase();
-    if(!recoveryInstall || !selectedBackup) throw Error("バックアップファイルと復旧キーを指定してください。");
+    if(!recoveryInstall || !selectedBackup) throw Error("暗号化バックアップと復旧キーを指定してください。");
     try {
       await recoveryInstall(selectedBackup,key);
     } catch(error) {
       if(error.name==="NotAllowedError") throw Error("パスキー認証が完了しませんでした。もう一度試してください。");
-      throw Error("復旧できませんでした。バックアップファイルと対応する復旧キーを確認してください。");
+      throw Error("復旧できませんでした。暗号化バックアップと対応する復旧キーを確認してください。");
     } finally {
       keyInput.value="";
       updateRecoveryButton();
@@ -346,13 +346,32 @@ addEventListener("pagehide", () => {
 async function start() {
   if (!isSecureContext || !globalThis.PublicKeyCredential) throw Error("HTTPSとパスキーに対応したブラウザが必要です");
   identity = await loadSession();
-  byId("identity").textContent = identity.subject + " / " + identity.vaultId;
+
   if (recoveryMode && !identity.recoveryDevice) throw Error("共有サービスの運用者が復旧を許可していません");
   const key = "pv-device:" + identity.vaultId + ":" + identity.subject;
   const deviceId = recoveryMode ? identity.recoveryDevice
     : (identity.ownerDevice || localStorage.getItem(key) || crypto.randomUUID());
   if (!recoveryMode) localStorage.setItem(key, deviceId);
   device = { vaultId: identity.vaultId, deviceId };
+  byId("detailVault").textContent=identity.vaultId;
+  byId("detailDevice").textContent=deviceId;
+  byId("detailSubject").textContent=identity.subject;
+  byId("deviceDetails").hidden=false;
+  for(const button of byId("deviceDetails").querySelectorAll("[data-copy]")){
+    button.addEventListener("click",async()=>{
+      const value=byId(button.dataset.copy);
+      try{
+        await navigator.clipboard.writeText(value.textContent);
+        byId("deviceDetailsNotice").textContent="IDをコピーしました。";
+      }catch{
+        const range=document.createRange();
+        range.selectNodeContents(value);
+        const selection=getSelection();
+        selection.removeAllRanges();selection.addRange(range);
+        byId("deviceDetailsNotice").textContent="選択したIDを手動でコピーしてください。";
+      }
+    });
+  }
   show(await refresh());
 }
 start().catch(e => show(e.message));

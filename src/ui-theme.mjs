@@ -71,6 +71,20 @@ details, .inset {
   background:var(--inset); border:1px solid var(--line); border-radius:.75rem;
   padding:.65rem .8rem; margin:1rem 0 .1rem;
 }
+.technical-details { margin-block:1rem; min-inline-size:0; }
+.technical-details code { overflow-wrap:anywhere; }
+.identifier-list { margin:0; }
+.identifier-list > div { padding:.6rem 0; border-block-end:1px solid var(--line); }
+.identifier-list > div:last-child { border:0; }
+.identifier-list dt { font-weight:700; }
+.identifier-list dd { margin:0; color:var(--muted); overflow-wrap:anywhere; }
+.identifier-list dd code { display:block; font-size:.84rem; }
+.device-card { flex:1 1 100%; min-inline-size:0; overflow-wrap:anywhere; }
+.device-card p { margin:.2rem 0; }
+.device-card .muted { color:var(--muted); font-size:.84rem; }
+.device-card .technical-details { margin-block:.5rem 0; }
+.device-card .technical-details code { display:block; }
+.device-card .technical-details p:empty { display:none; }
 summary { cursor:pointer; font-weight:720; padding:.25rem 0; }
 pre,code,.mono { font-family:ui-monospace, SFMono-Regular, Consolas,monospace; overflow-wrap:anywhere; }
 pre { margin:.7rem 0; padding:.65rem; background:var(--card); border:1px solid var(--line); border-radius:.58rem; white-space:pre-wrap; font-size:.81rem; }
