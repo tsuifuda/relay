@@ -82,6 +82,24 @@ const respond = (status, data) => Response.json(data, { status });
 const asAsset = item => new Response(item[1], { headers: { "content-type": item[0] } });
 const startup = new Map([owner, reader].map(role => [randomBytes(24).toString("hex"), role]));
 const cookies = new Map();
+const expiresAt = Date.now() + 2 * 60 * 60 * 1000;
+const entryPage = '<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Passkey Vault 検証</title><script defer src="/__start.js"></script><main><h1>Passkey Vault 検証</h1><button id="enter">端末管理を開く</button><p role="status" id="status"></p></main>';
+const entryJs = `const button = document.getElementById("enter");
+button.onclick = async () => {
+  button.disabled = true;
+  const status = document.getElementById("status");
+  try {
+    const code = location.hash.slice(1);
+    if (!code) throw Error("検証用リンクを開き直してください。");
+    const reply = await fetch("/__start", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code }), redirect: "error" });
+    if (!reply.ok) throw Error("リンクが期限切れか無効です。");
+    location.replace("/devices");
+  } catch (error) {
+    status.textContent = error.message;
+    button.disabled = false;
+  }
+};`;
 function handleBridge(path, subject, p) {
   if (path === "status") {
     const pending = subject === owner ? db.prepare("SELECT device_id FROM sharing_device WHERE vault_id=? AND revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM verify_approval WHERE device=device_id)").all(vault).map(r => r.device_id) : [];
@@ -108,17 +126,38 @@ async function relayResponse(path, payload, subject) {
 let pinning = false;
 async function handle(req) {
   const path = new URL(req.url, origin).pathname;
+  if (req.method === "GET" && path === "/__start") {
+    return new Response(entryPage, { headers: { "content-type": "text/html; charset=utf-8",
+      "content-security-policy": "default-src 'none'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'" } });
+  }
+  if (req.method === "GET" && path === "/__start.js") {
+    return new Response(entryJs, { headers: { "content-type": "text/javascript; charset=utf-8" } });
+  }
   if (req.method === "GET" && path.startsWith("/__start/")) {
-    const code = path.slice(9), role = startup.get(code);
-    if (!role) return respond(403, {});
-    startup.delete(code);
+    return new Response("以前のリンクです。新しい検証リンクを開いてください。", {
+      status: 410, headers: { "content-type": "text/plain; charset=utf-8" },
+    });
+  }
+  if (req.method === "POST" && path === "/__start") {
+    if (req.headers.origin !== origin || req.headers["content-type"] !== "application/json") return respond(403, {});
+    let raw = "";
+    for await (const chunk of req) {
+      raw += chunk;
+      if (raw.length > 256) return respond(413, {});
+    }
+    let code;
+    try { code = JSON.parse(raw)?.code; } catch { return respond(400, {}); }
+    const role = Date.now() < expiresAt && typeof code === "string" && startup.get(code);
+    if (!role) return respond(403, { error: "Invalid or expired link" });
     const sid = randomBytes(32).toString("hex");
+    if (cookies.size > 1000) return respond(429, {});
     cookies.set(sid, role);
-    return new Response(null, { status: 303, headers: { location: "/devices",
-      "set-cookie": "__Host-pvv=" + sid + "; Path=/; Secure; HttpOnly; SameSite=Strict" } });
+    return new Response(null, { status: 204, headers: {
+      "set-cookie": "__Host-pvv=" + sid + "; Path=/; Secure; HttpOnly; SameSite=Strict",
+    } });
   }
   const sid = req.headers.cookie?.match(/(?:^|;\s*)__Host-pvv=([a-f0-9]{64})(?:;|$)/)?.[1];
-  const subject = cookies.get(sid);
+  const subject = Date.now() < expiresAt && cookies.get(sid);
   if (!subject) return respond(401, { error: "Use the device link" });
   if (req.method === "GET" && path === "/verify.js") return asAsset(assets[path]);
   let raw, p;
@@ -166,6 +205,6 @@ const server = createServer(async (req, res) => {
   res.end(Buffer.from(await reply.arrayBuffer()));
 });
 server.listen(port,"127.0.0.1", async () => {
-  await writeFile(secret + "links.json", JSON.stringify(Object.fromEntries([...startup].map(([code, role]) => [role, origin + "/__start/" + code]))), { mode: 0o600 });
+  await writeFile(secret + "links.json", JSON.stringify(Object.fromEntries([...startup].map(([code, role]) => [role, origin + "/__start#" + code]))), { mode: 0o600 });
   console.log("Verification server is listening");
 });
