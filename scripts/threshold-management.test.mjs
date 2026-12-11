@@ -47,7 +47,7 @@ test("separate Access administrators can initialize and recover a vault via mana
     THRESHOLD_MANAGEMENT_KEY:"34".repeat(32),RELAY_READER_ORIGIN:sOrigin,RELAY_READER_PUBLIC_JWK:JSON.stringify(await exportJWK(readerKey.publicKey)),RELAY_ENROLLMENT_ORIGIN:sOrigin};
   function req(origin,path,subject,body,from=origin){
     return new Request(origin+path,{method:body===undefined?"GET":"POST",
-      headers:{origin:from,"content-type":"application/json",...(subject?{"cf-access-jwt-assertion":subject}:{})},
+      headers:{origin:from,"Accept-Language":"ja-JP","content-type":"application/json",...(subject?{"cf-access-jwt-assertion":subject}:{})},
       body:body===undefined?undefined:JSON.stringify(body)});
   }
   sEnv.RELAY_ENROLLMENT={async recipients(vault,ids,includeRevoked){return enrollmentRecipients(THRESHOLD_DB,vault,ids,includeRevoked);},async status(vault,device){return enrollmentStatus(THRESHOLD_DB,vault,device,Math.floor(Date.now()/1000));},async rename(payload){
@@ -252,7 +252,7 @@ test("Worker bundling leaves the browser management script self-contained", asyn
   });
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(called,1);
-  assert.equal(elements.get("summary").textContent,"未設定");
+  assert.equal(elements.get("summary").textContent,"Not set up");
   assert.equal(elements.get("notice").textContent,"");
   assert.equal(elements.get("begin-section").hidden,false);
 });

@@ -51,7 +51,7 @@ test("independent sharing requires the pinned sharing device and addresses only 
     name: "independent-sharing", routes: [origin + "/*"], modules: true, script: output.outputFiles[0].text, compatibilityDate: "2026-12-09",
     serviceBindings: { SHARING_ASSETS: async request => {
       const path = new URL(request.url).pathname;
-      const types = { "/devices.html": "text/html; charset=utf-8", "/devices.js": "text/javascript", "/devices.css": "text/css" };
+      const types = { "/devices.html": "text/html; charset=utf-8", "/devices-ja.html": "text/html; charset=utf-8", "/devices.js": "text/javascript", "/devices.css": "text/css" };
       return Object.hasOwn(types, path)
         ? new Response(await readFile(join(assets, path.slice(1))), { headers: { "content-type": types[path] } })
         : new Response(null, { status: 404 });
@@ -87,7 +87,13 @@ test("independent sharing requires the pinned sharing device and addresses only 
   assert.equal(managementPage.status, 200);
   assert.match(managementPage.headers.get("content-security-policy"), /script-src 'self'/);
   assert.equal(managementPage.headers.get("cache-control"), "no-store");
-  assert.match(await managementPage.text(), /この端末に共有/);
+  assert.equal(managementPage.headers.get("content-language"),"en");
+  assert.match(managementPage.headers.get("vary"),/Accept-Language/i);
+  assert.match(await managementPage.text(), /Share with this device/);
+  const ja=await mf.dispatchFetch(origin+"/devices",{headers:{"Cf-Access-Jwt-Assertion":ownerToken,"Accept-Language":"ja-JP,en;q=0.8"}});
+  assert.equal(ja.headers.get("content-language"),"ja");
+  assert.match(await ja.text(),/この端末に共有/);
+  assert.equal((await page("/devices-ja.html",ownerToken)).status,404);
   const uiJs = await page("/devices.js", ownerToken);
   assert.equal(uiJs.status, 200);
   assert.match(await uiJs.text(), /prepareSharingSigner/);

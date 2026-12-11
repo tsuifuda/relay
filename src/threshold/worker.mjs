@@ -1,3 +1,4 @@
+import { selectUiLanguage } from "../ui-locales.mjs";
 import { pruneEnrollmentRequests, validEnrollmentOrigin } from "./enrollment.mjs";
 import { verifyApplicationRead } from "./read-assertion.mjs";
 import { stagingHeader, stagingIdentity } from "./staging-client-auth.mjs";
@@ -65,7 +66,7 @@ export function createThresholdWorker({ resolveKeys } = {}) {
         if (viaGateway && managed) return answer(401,{error:"authentication required"});
         if (adminUI) {
           const admin = await accessIdentity(request,config,resolveKeys);
-          return admin?.canApprove ? managementAsset(url.pathname,"relay",managementPeerLink(env,"relay",admin)) : answer(admin?403:401,{error:"not authorized"});
+          return admin?.canApprove ? managementAsset(url.pathname,"relay",managementPeerLink(env,"relay",admin),selectUiLanguage(request.headers.get("Accept-Language"))) : answer(admin?403:401,{error:"not authorized"});
         }
         if (viaGateway && env.THRESHOLD_STAGING_GATEWAY !== "1") return answer(401, { error: "authentication required" });
         let actor = viaGateway || fromApp ? null : await accessIdentity(request, config, resolveKeys);

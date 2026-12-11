@@ -1,3 +1,4 @@
+import { localizeMarkup } from "../src/ui-locales.mjs";
 import { createServer } from "node:http";
 import { readFile, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
@@ -67,7 +68,8 @@ const html = (await readFile("src/sharing/ui/index.html", "utf8"))
   .replace("</main>", '<section><h2>Cloudflare接続の検証</h2><div id="verifyKit" hidden><button id="verifyLoadKit">検証用の復旧資料を入力</button></div><div id="verifyAdmin" hidden><select id="verifyDevices"></select><button id="verifyApprove" disabled>Relayで端末を承認</button></div><button id="verifyCheck">ログの状態を確認</button><button id="verifyOpen" disabled>架空ログを開く</button><output role="status" id="verifyStatus"></output></section></main>');
 const devicesSrc = resolve("src/sharing/ui/devices.mjs");
 const assets = {
-  "/devices.html": ["text/html; charset=utf-8", html],
+  "/devices.html": ["text/html; charset=utf-8", localizeMarkup(html,"en")],
+  "/devices-ja.html": ["text/html; charset=utf-8", html],
   "/devices.css": ["text/css", await readFile("src/sharing/ui/devices.css", "utf8")],
 };
 const bundle = async opts => (await build({ bundle: true, platform: "browser", format: "iife", write: false, ...opts })).outputFiles[0].text;
@@ -177,7 +179,7 @@ async function handle(req) {
     if (path === "/api/threshold/contribute") return relayResponse("contribute", p, subject);
   } else if (req.method !== "GET") return respond(405, {});
   const request = new Request(origin + path, { method: req.method, body: raw, headers: {
-    ...(raw ? { origin, "content-type": "application/json" } : {}), "cf-access-jwt-assertion": await jwt(subject),
+    ...(raw ? { origin, "content-type": "application/json" } : {}), ...(req.headers["accept-language"] ? {"accept-language":req.headers["accept-language"]} : {}), "cf-access-jwt-assertion": await jwt(subject),
   } });
   const initial = !pin.proof && subject === owner && path === "/api/sharing/register" && p?.deviceId === pin.id &&
     typeof p.data?.[0] === "string" && /^04[0-9a-f]{128}$/.test(p.data[0]);

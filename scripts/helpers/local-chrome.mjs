@@ -17,7 +17,7 @@ const poll = async (predicate, message) => {
 function stopped(child) {
   return new Promise(resolve => { child.once("exit", resolve); child.once("error", resolve); });
 }
-export async function openChrome(t, url, ready = "未登録", { chrome, localTestCertificate = false, statusSelector = "output" } = {}) {
+export async function openChrome(t, url, ready = "未登録", { chrome, localTestCertificate = false, statusSelector = "output", language } = {}) {
   if (localTestCertificate && !["127.0.0.1", "localhost"].includes(new URL(url).hostname)) throw Error("Test certificate requires loopback");
   chrome ??= process.env.THRESHOLD_CHROME_BIN;
   const profile = await mkdtemp(join(tmpdir(), "pv-rotation-"));
@@ -67,6 +67,10 @@ export async function openChrome(t, url, ready = "未登録", { chrome, localTes
     protocol: "ctap2", ctap2Version: "ctap2_1", transport: "internal", hasResidentKey: true,
     hasUserVerification: true, hasPrf: true, isUserVerified: true, automaticPresenceSimulation: true,
   } });
+  if(language){
+    await cdp("Network.enable");
+    await cdp("Network.setExtraHTTPHeaders",{headers:{"Accept-Language":language}});
+  }
   await cdp("Page.navigate", { url });
   await wait(ready);
   const click = async button => assert.equal(await js(`(() => {

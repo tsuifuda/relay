@@ -29,7 +29,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
   }
   await buildSharingUI(dir);
   const assets = new Map(await Promise.all([
-    ["/devices.html","text/html; charset=utf-8"],["/devices.js","text/javascript"],["/devices.css","text/css"],
+    ["/devices.html","text/html; charset=utf-8"],["/devices-ja.html","text/html; charset=utf-8"],["/devices.js","text/javascript"],["/devices.css","text/css"],
   ].map(async ([name,type]) => [name,[await readFile(join(dir,name.slice(1))),type]])));
   const issuer = "https://test-team.cloudflareaccess.com", audience = "3".repeat(64), subject = "owner";
   const auth = await generateKeyPair("RS256");
@@ -52,6 +52,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
         return;
       }
       const headers = new Headers({ "cf-access-jwt-assertion":req.headers.cookie?.includes("test-reader=1")?readerToken:token });
+      if(req.headers["accept-language"])headers.set("accept-language",req.headers["accept-language"]);
       let body;
       if (req.method === "POST") {
         headers.set("origin", req.headers.origin);
@@ -102,6 +103,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
       })():undefined;
       if(body)requests.push(JSON.parse(body));
       const headers={"cf-access-jwt-assertion":relayToken};
+      if(req.headers["accept-language"])headers["accept-language"]=req.headers["accept-language"];
       if(body){headers.origin=req.headers.origin;headers["content-type"]=req.headers["content-type"];}
       const out=await relayWorker.fetch(new Request(relayOrigin+req.url,{method:req.method,headers,body}),{
         THRESHOLD_DB:relayBinding,RELAY_ENROLLMENT_ORIGIN:origin,
@@ -125,7 +127,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
       return submitEnrollment(relayBinding,{origin,vault:(await relayManagedRow(relayBinding))?.vault_id,subject,request,
         now:Math.floor(Date.now()/1000)});
     }} };
-  const flags = { localTestCertificate:true, statusSelector:"output,#summary,#relayState,#targetStatus" };
+  const flags = { localTestCertificate:true,language:"ja-JP,en;q=0.5", statusSelector:"output,#summary,#relayState,#targetStatus" };
   const first = await openChrome(t,origin+"/manage","未設定",flags);
   async function layout(browser,name,width,height){
     await browser.viewport(width,height);
@@ -297,6 +299,21 @@ test("sharing management screens set up, revoke and promote a new browser using 
   assert.equal(await next.js('document.getElementById("shareSection").hidden'),false);
   await approveFromList(next);
   assert.equal(relayDb.prepare("SELECT revoked_at FROM threshold_device WHERE device_id=?").get(recovery_device)?.revoked_at,null);
+  const english = await openChrome(t,relayOrigin+"/manage","Active",{...flags,language:"en-US,ja;q=0.5"});
+  assert.equal(await english.js("document.documentElement.lang"),"en");
+  assert.equal(await english.js("document.querySelector('h1').textContent"),"Device Registration Approval");
+  await english.js('location.href='+JSON.stringify(origin+"/manage")).catch(()=>{});
+  for(let i=0;i<100;i++){
+    if(await english.js("document.querySelector('h1')?.textContent").catch(()=>null)==="Vault Setup & Recovery")break;
+    await delay(30);
+  }
+  await english.wait("Active");
+  assert.equal(await english.js("document.querySelector('h1').textContent"),"Vault Setup & Recovery");
+  await english.js('location.href="/devices"').catch(()=>{});
+  await english.wait("Register this device.");
+  assert.equal(await english.js("document.title"),"Passkey Vault | This Device & Sharing");
+  await english.viewport(320,790);
+  assert.equal(await english.js("document.documentElement.scrollWidth===document.documentElement.clientWidth"),true);
   const sent = JSON.stringify(requests);
   assert.ok(!sent.includes(key) && !sent.includes(JSON.stringify(files[1])));
 });

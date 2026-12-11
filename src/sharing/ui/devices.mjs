@@ -1,7 +1,10 @@
+import { uiText } from "../../ui-locales.mjs";
 import { createThresholdOwnerSetup } from "../../../packages/passkey-vault-sdk/src/threshold-owner-setup.mjs";
 import { createThresholdBrowserStore } from "../../../packages/passkey-vault-sdk/src/threshold-browser.mjs";
 import { createThresholdSharingClient, relayEnrollmentCode } from "../../../packages/passkey-vault-sdk/src/threshold-sharing-client.mjs";
 
+const t=(source,values)=>uiText(document.documentElement.lang,source,values);
+class UiError extends Error {}
 const byId = name => document.getElementById(name);
 const status = byId("status");
 const controls = Object.fromEntries([...document.querySelectorAll("button")].map(b => [b.id, b]));
@@ -11,8 +14,8 @@ const setupUrls = [];
 const publicUrls = new Map();
 const recoveryMode = new URLSearchParams(location.search).get("recover") === "1";
 if (recoveryMode) {
-  document.title = "Passkey Vault｜端末の復旧";
-  byId("screenName").textContent = "端末の復旧";
+  document.title = t("Passkey Vault｜端末の復旧");
+  byId("screenName").textContent = t("端末の復旧");
 }
 let initialKit;
 let initialSaved = false;
@@ -42,16 +45,16 @@ function publicFile(id,filename,details,payload){
   const link=byId(id);link.href=url;link.download=filename;
 }
 let identity, device, registerFallback, pendingShare, pendingReceive, locked = false, selectionVersion=0;
-const enrollmentMessages={not_requested:"データを読むには、まずこの端末の登録を申請してください。",
-  pending:"申請済み。管理者の承認を待っています。",approved:"端末登録済み。",
-  rejected:"申請は却下されました。管理者に確認してください。",unavailable:"この端末の登録を確認できません。管理者に確認してください。"};
+const enrollmentMessages={not_requested:t("データを読むには、まずこの端末の登録を申請してください。"),
+  pending:t("申請済み。管理者の承認を待っています。"),approved:t("端末登録済み。"),
+  rejected:t("申請は却下されました。管理者に確認してください。"),unavailable:t("この端末の登録を確認できません。管理者に確認してください。")};
 function setEnrollment(state,displayName=null){
   const name=byId("currentDeviceName"),editor=byId("deviceNameEditor"),input=byId("deviceDisplayName");
   byId("relayState").textContent=enrollmentMessages[state]??enrollmentMessages.unavailable;
   controls.sendRelayRequest.hidden=state!=="not_requested";
   controls.sendRelayRequest.disabled=controls.sendRelayRequest.hidden;
   name.hidden=!displayName;
-  name.textContent=displayName?"端末の表示名: "+displayName:"";
+  name.textContent=displayName?t("端末の表示名: ")+displayName:"";
   editor.hidden=state!=="not_requested"&&state!=="approved";
   editor.open=state==="not_requested";
   input.value=displayName??"";
@@ -70,8 +73,8 @@ async function renderTargets(targets){
     const radio=document.createElement("input");
     radio.type="radio"; radio.name="sharing-target"; radio.value=target.deviceId;
     const info=document.createElement("span"), name=document.createElement("strong"), fingerprint=document.createElement("span");
-    name.textContent=target.displayName??"表示名なし";
-    fingerprint.textContent="照合コード: "+code;
+    name.textContent=target.displayName??t("表示名なし");
+    fingerprint.textContent=t("照合コード: ")+code;
     info.className="target-card-info";
     info.append(name,fingerprint);
     card.append(radio,info); list.append(card);
@@ -80,15 +83,15 @@ async function renderTargets(targets){
       if(!radio.checked)return;
       const version=selectionVersion;
       const note=byId("targetStatus");
-      note.textContent="共有先を確認中…";
+      note.textContent=t("共有先を確認中…");
       try{
         const permit=await client.prepareSend(device,target);
         if(version!==selectionVersion||!radio.checked)return;
         pendingShare=permit;
-        note.textContent="共有先: "+name.textContent+"（"+code+"）。端末に表示されている照合コードと見比べてください。";
+        note.textContent=t("共有先: {name}（{code}）。端末に表示されている照合コードと見比べてください。",{name:name.textContent,code});
         controls.send.hidden=false; controls.send.disabled=false;
       }catch{
-        if(version===selectionVersion)note.textContent="共有先を確認できません。状態を更新してください。";
+        if(version===selectionVersion)note.textContent=t("共有先を確認できません。状態を更新してください。");
       }
     });
   }
@@ -120,30 +123,30 @@ async function readBackupFile() {
   updateRecoveryButton();
   const file=input.files[0], reference=identity.reference;
   if(!file)return;
-  if(file.size>2048){show("暗号化バックアップファイルを選んでください。");return;}
+  if(file.size>2048){show(t("暗号化バックアップファイルを選んでください。"));return;}
   try{
     const backup=JSON.parse(await file.text());
     if(version!==backupVersion)return;
     if(!reference || backup?.format!=="threshold-offline-device-recovery-v2" || backup.epoch!==reference.epoch || backup.publicShare!==reference.publicShare){
-      show("この保管庫の、現在の世代のバックアップファイルを選んでください。");
+      show(t("この保管庫の、現在の世代のバックアップファイルを選んでください。"));
       return;
     }
     selectedBackup=backup;
     updateRecoveryButton();
   }catch{
-    if(version===backupVersion)show("バックアップファイルを読み込めませんでした。");
+    if(version===backupVersion)show(t("バックアップファイルを読み込めませんでした。"));
   }
 }
 async function loadSession() {
   const response = await fetch("/api/sharing/session", { method: "POST", credentials: "same-origin",
     redirect: "error", headers: { "content-type": "application/json" }, body: "{}" });
-  if (!response.ok) throw Error("この画面にサインインしてください");
+  if (!response.ok) throw new UiError(t("この画面にサインインしてください"));
   return response.json();
 }
 async function refresh() {
   const current = await loadSession();
-  if (current.subject !== identity.subject || current.vaultId !== identity.vaultId) throw Error("アカウントが変わりました。開き直してください");
-  if (recoveryMode && current.recoveryDevice !== device.deviceId) throw Error("復旧先が変更されました。開き直してください。");
+  if (current.subject !== identity.subject || current.vaultId !== identity.vaultId) throw new UiError(t("アカウントが変わりました。開き直してください"));
+  if (recoveryMode && current.recoveryDevice !== device.deviceId) throw new UiError(t("復旧先が変更されました。開き直してください。"));
   identity = current;
   byId("goToManage").hidden = !identity.canManage;
   const back = byId("backToApp");
@@ -161,9 +164,9 @@ async function refresh() {
   invalidateShare();
   if (identity.setupOnly && !identity.ownerDevice) {
     controls.register.disabled = true;
-    return "保管庫の初期設定中です。";
+    return t("保管庫の初期設定中です。");
   }
-  if (!entry) return "この端末を登録してください。";
+  if (!entry) return t("この端末を登録してください。");
   // Proof and receiver keys are public. Never include private keys or PRF data.
   byId("registration").hidden = !!identity.relayEnrollment;
   publicFile("saveRegistration","passkey-vault-device-registration.json","registrationDetails",{
@@ -177,8 +180,8 @@ async function refresh() {
     byId("setupSection").hidden = false;
     const hasShare = await devices.deviceEpoch(device) > 0;
     controls.makeSetup.disabled = hasShare || setupUrls.length > 0;
-    if (hasShare) return "この端末の初期設定は済んでいます。管理者による有効化を待っています。";
-    return "暗号化バックアップと復旧キーを作成し、別々に保管してください。";
+    if (hasShare) return t("この端末の初期設定は済んでいます。管理者による有効化を待っています。");
+    return t("暗号化バックアップと復旧キーを作成し、別々に保管してください。");
   }
   byId("setupSection").hidden = true;
   await client.register(device);
@@ -198,7 +201,7 @@ async function refresh() {
   byId("promotionSection").hidden = !isCandidate || localEpoch !== identity.epoch || identity.canRequestRecovery;
   if(isCandidate && localEpoch===identity.epoch && identity.canRequestRecovery) {
     try { await client.requestRecoveryApproval(device); }
-    catch { return "この端末での復旧は済んでいます。管理者への通知を再試行するには「状態を更新」を押してください。"; }
+    catch { return t("この端末での復旧は済んでいます。管理者への通知を再試行するには「状態を更新」を押してください。"); }
   }
   if (!byId("promotionSection").hidden) {
     publicFile("savePromotion","passkey-vault-recovered-owner.json","promotionDetails",{
@@ -215,25 +218,25 @@ async function refresh() {
   if (isOwner && localEpoch === identity.epoch) await renderTargets(await client.listTargets(device));
   else await renderTargets([]);
   if (isCandidate) return localEpoch === identity.epoch
-    ? "この端末での復旧が済みました。管理者の確認を待っています。"
-    : "保存した暗号化バックアップと復旧キーを使って、この端末を復旧してください。";
+    ? t("この端末での復旧が済みました。管理者の確認を待っています。")
+    : t("保存した暗号化バックアップと復旧キーを使って、この端末を復旧してください。");
   if (!isOwner && localEpoch < identity.epoch) {
     if(relayState&&relayState!=="approved")return "";
     try { pendingReceive = await client.prepareReceive(device, identity.epoch); }
-    catch (e) { if (e.status === 403) return "端末登録済み。閲覧許可待ちです。"; throw e; }
+    catch (e) { if (e.status === 403) return t("端末登録済み。閲覧許可待ちです。"); throw e; }
     controls.receive.hidden = false;
     controls.receive.disabled = false;
-    return "この端末での閲覧が許可されました。";
+    return t("この端末での閲覧が許可されました。");
   }
   if(relayState&&relayState!=="approved")return "";
-  return localEpoch === identity.epoch ? "この端末はデータを開く準備ができています。" : "共有元端末を設定してください。";
+  return localEpoch === identity.epoch ? t("この端末はデータを開く準備ができています。") : t("共有元端末を設定してください。");
 }
 const actions = {
   async makeSetup() {
-    if (!identity.setupOnly || identity.epoch !== 1 || setupUrls.length) throw Error("新規の初期設定ではありません");
+    if (!identity.setupOnly || identity.epoch !== 1 || setupUrls.length) throw new UiError(t("新規の初期設定ではありません"));
     const metadata = await devices.getDevice(device);
-    if (!metadata?.proofKey) throw Error("先にこの端末を登録してください");
-    if (await devices.deviceEpoch(device) !== 0) throw Error("この端末の初期設定は済んでいます");
+    if (!metadata?.proofKey) throw new UiError(t("先にこの端末を登録してください"));
+    if (await devices.deviceEpoch(device) !== 0) throw new UiError(t("この端末の初期設定は済んでいます"));
     const kit = await createThresholdOwnerSetup(device.vaultId);
     initialInstall = await devices.prepareOwnerPasskey(device, kit.reference);
     initialKit = { backup: kit.backup, recoveryKey: kit.recoveryKey };
@@ -246,20 +249,20 @@ const actions = {
     byId("setupDownloads").hidden = false;
     controls.copyNewKey.disabled = false;
     controls.makeSetup.disabled = true;
-    return "ファイルを保存し、バックアップと復旧キーを別々に保管したことを確認してください。";
+    return t("ファイルを保存し、バックアップと復旧キーを別々に保管したことを確認してください。");
   },
   async saveInitialShare() {
-    if (!initialKit || initialSaved || !byId("setupSaved").checked) throw Error("バックアップと復旧キーを別々に保存してください");
+    if (!initialKit || initialSaved || !byId("setupSaved").checked) throw new UiError(t("バックアップと復旧キーを別々に保存してください"));
     await initialInstall(initialKit.backup, initialKit.recoveryKey);
     initialSaved = true;
     clearSetup();
     await refresh();
-    return "この端末の初期設定が完了しました。";
+    return t("この端末の初期設定が完了しました。");
   },
   async copyNewKey() {
     const input = byId("newKey");
-    try { await navigator.clipboard.writeText(input.value); return "復旧キーをコピーしました。"; }
-    catch { input.select(); return "復旧キーを手動でコピーしてください。"; }
+    try { await navigator.clipboard.writeText(input.value); return t("復旧キーをコピーしました。"); }
+    catch { input.select(); return t("復旧キーを手動でコピーしてください。"); }
   },
   async register() {
     if (registerFallback) {
@@ -269,8 +272,8 @@ const actions = {
       const result = await devices.beginRegistration({ ...device, label: "Passkey Vault " + device.deviceId.slice(0, 64) });
       if (result.state === "needs-verification") {
         registerFallback = result.finish;
-        controls.register.textContent = "パスキーで登録を完了";
-        return "パスキーを作成しました。もう一度認証して登録を完了してください。";
+        controls.register.textContent = t("パスキーで登録を完了");
+        return t("パスキーを作成しました。もう一度認証して登録を完了してください。");
       }
     }
     return refresh();
@@ -279,17 +282,17 @@ const actions = {
   async send() {
     const permit = pendingShare;
     invalidateShare();
-    if(!permit)throw Error("共有先を選び直してください。");
+    if(!permit)throw new UiError(t("共有先を選び直してください。"));
     byId("targets").disabled=true;
     try{await permit();}
     catch(error){
       const checked=byId("targetList").querySelector("input:checked");
       if(checked)checked.checked=false;
-      if(error.name==="NotAllowedError")throw Error("共有は確定していません。共有先を選び直してください。");
+      if(error.name==="NotAllowedError")throw new UiError(t("共有は確定していません。共有先を選び直してください。"));
       throw error;
     }finally{byId("targets").disabled=false;}
     await refresh();
-    return "選んだ端末に共有しました。";
+    return t("選んだ端末に共有しました。");
   },
   async receive() {
     const receive = pendingReceive;
@@ -304,24 +307,24 @@ const actions = {
       throw error;
     }
     controls.receive.hidden=true;
-    return "閲覧設定が完了しました。この端末で暗号化されたデータを開けます。";
+    return t("閲覧設定が完了しました。この端末で暗号化されたデータを開けます。");
   },
   async saveDeviceName(){
     const input=byId("deviceDisplayName");
     try {
       const result=await client.saveRelayDisplayName(device,input.value.trim());
       setEnrollment(result.state,result.displayName);
-      return "端末の表示名を保存しました。";
+      return t("端末の表示名を保存しました。");
     } catch(error) {
-      if(error.status===400)throw Error("表示名はメールアドレス以外の48文字以内で入力してください。");
-      throw Error("表示名を保存できませんでした。状態を更新してから試してください。");
+      if(error.status===400)throw new UiError(t("表示名はメールアドレス以外の48文字以内で入力してください。"));
+      throw new UiError(t("表示名を保存できませんでした。状態を更新してから試してください。"));
     }
   },
   async sendRelayRequest(){
     const entered=byId("deviceDisplayName").value.trim();
     try {
       controls.sendRelayRequest.disabled=true;
-      byId("relayState").textContent="申請を送信中…";
+      byId("relayState").textContent=t("申請を送信中…");
       const result=await client.requestRelayEnrollment(device,entered);
       const confirmed=await client.relayEnrollmentStatus(device).catch(()=>null);
       setEnrollment(confirmed?.state??result.state,confirmed?confirmed.displayName:entered);
@@ -333,21 +336,21 @@ const actions = {
         return "";
       }
       setEnrollment("not_requested",entered);
-      if(error.status===400)throw Error("表示名はメールアドレス以外の48文字以内で入力してください。");
-      if(error.status===429)throw Error("申請が多いため、時間をおいてもう一度試してください。");
-      if(error.status===409)throw Error("端末の登録承認の設定や申請状況を管理者に確認してください。");
-      throw Error("端末登録を申請できませんでした。状態を更新してもう一度試してください。");
+      if(error.status===400)throw new UiError(t("表示名はメールアドレス以外の48文字以内で入力してください。"));
+      if(error.status===429)throw new UiError(t("申請が多いため、時間をおいてもう一度試してください。"));
+      if(error.status===409)throw new UiError(t("端末の登録承認の設定や申請状況を管理者に確認してください。"));
+      throw new UiError(t("端末登録を申請できませんでした。状態を更新してもう一度試してください。"));
     }
   },
   async recoverOwner() {
     const keyInput=byId("recoveryKey");
     const key=keyInput.value.trim().toLowerCase();
-    if(!recoveryInstall || !selectedBackup) throw Error("暗号化バックアップと復旧キーを指定してください。");
+    if(!recoveryInstall || !selectedBackup) throw new UiError(t("暗号化バックアップと復旧キーを指定してください。"));
     try {
       await recoveryInstall(selectedBackup,key);
     } catch(error) {
-      if(error.name==="NotAllowedError") throw Error("パスキー認証が完了しませんでした。もう一度試してください。");
-      throw Error("復旧できませんでした。暗号化バックアップと対応する復旧キーを確認してください。");
+      if(error.name==="NotAllowedError") throw new UiError(t("パスキー認証が完了しませんでした。もう一度試してください。"));
+      throw new UiError(t("復旧できませんでした。暗号化バックアップと対応する復旧キーを確認してください。"));
     } finally {
       keyInput.value="";
       updateRecoveryButton();
@@ -360,7 +363,7 @@ for (const [name, action] of Object.entries(actions)) controls[name].addEventLis
   if (locked || button.disabled) return;
   locked = true;
   try { show(await action()); }
-  catch (e) { show(e.message || "操作を完了できませんでした"); }
+  catch (e) { show(e instanceof UiError?e.message:t(e.name==="NotAllowedError"?"パスキー認証が完了しませんでした。もう一度試してください。":"操作を完了できませんでした")); }
   finally { locked = false; }
 });
 byId("setupSaved").addEventListener("change", () => {
@@ -375,10 +378,10 @@ addEventListener("pagehide", () => {
 });
 
 async function start() {
-  if (!isSecureContext || !globalThis.PublicKeyCredential) throw Error("HTTPSとパスキーに対応したブラウザが必要です");
+  if (!isSecureContext || !globalThis.PublicKeyCredential) throw new UiError(t("HTTPSとパスキーに対応したブラウザが必要です"));
   identity = await loadSession();
 
-  if (recoveryMode && !identity.recoveryDevice) throw Error("保管庫を管理する人が復旧を許可していません");
+  if (recoveryMode && !identity.recoveryDevice) throw new UiError(t("保管庫を管理する人が復旧を許可していません"));
   const key = "pv-device:" + identity.vaultId + ":" + identity.subject;
   const deviceId = recoveryMode ? identity.recoveryDevice
     : (identity.ownerDevice || localStorage.getItem(key) || crypto.randomUUID());
@@ -393,16 +396,16 @@ async function start() {
       const value=byId(button.dataset.copy);
       try{
         await navigator.clipboard.writeText(value.textContent);
-        byId("deviceDetailsNotice").textContent="IDをコピーしました。";
+        byId("deviceDetailsNotice").textContent=t("IDをコピーしました。");
       }catch{
         const range=document.createRange();
         range.selectNodeContents(value);
         const selection=getSelection();
         selection.removeAllRanges();selection.addRange(range);
-        byId("deviceDetailsNotice").textContent="選択したIDを手動でコピーしてください。";
+        byId("deviceDetailsNotice").textContent=t("選択したIDを手動でコピーしてください。");
       }
     });
   }
   show(await refresh());
 }
-start().catch(e => show(e.message));
+start().catch(e => show(e instanceof UiError?e.message:t("操作を完了できませんでした")));

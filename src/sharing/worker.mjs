@@ -1,3 +1,4 @@
+import { selectUiLanguage } from "../ui-locales.mjs";
 // Independent origin, credentials and database. Never bind this worker to
 // a Relay database, a Relay scalar, a recovery key or a device scalar.
 import { accessConfig, accessIdentity, isSubject } from "../access.mjs";
@@ -118,7 +119,7 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
           const admin = await accessIdentity(request,access,resolveKeys);
           if(!admin?.canApprove)return answer(admin?403:401,{error:"not authorized"});
           if (env.SHARING_OWNER_PROOF || env.SHARING_ACTIVE_REFERENCE) return answer(409,{error:"legacy configuration is active"});
-          if (adminUI) return managementAsset(url.pathname,"sharing",managementPeerLink(env,"sharing",admin));
+          if (adminUI) return managementAsset(url.pathname,"sharing",managementPeerLink(env,"sharing",admin),selectUiLanguage(request.headers.get("Accept-Language")));
           let p;try {p=await boundedJson(request);}catch{return answer(400,{error:"invalid request"});}
           return await manageSharing(env.SHARING_DB,manageAction,p,admin.subject,env.RELAY_ENROLLMENT);
         }
@@ -133,11 +134,13 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
         if (!actor) return answer(401, { error: "authentication required" });
         if (ui) {
           if (!env.SHARING_ASSETS) return answer(404, { error: "not found" });
-          if (url.pathname === "/devices") url.pathname = "/devices.html";
+          const language=url.pathname==="/devices"?selectUiLanguage(request.headers.get("Accept-Language")):null;
+          if (language) url.pathname = language==="ja"?"/devices-ja.html":"/devices.html";
           const asset = await env.SHARING_ASSETS.fetch(new Request(url, { method: "GET" }));
           if (!asset.ok) return answer(404, { error: "not found" });
           return new Response(asset.body, { headers: {
             "Content-Type": asset.headers.get("content-type") ?? "application/octet-stream",
+            ...(language?{"Content-Language":language,"Vary":"Accept-Language"}:{}),
             "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
             "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
           } });

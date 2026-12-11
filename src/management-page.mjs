@@ -1,3 +1,4 @@
+import { englishUi, localizeMarkup } from "./ui-locales.mjs";
 import { uiTheme } from "./ui-theme.mjs";
 const errors={enrollment_unavailable:"申請が期限切れか、すでに処理されています。先に状態を更新してください。",recovery_not_reported:"復旧先端末からの申請をまだ受け取っていません。",storage_key_missing:"初回のホスティング設定が必要です。",already_started:"初期設定は開始済みです。",already_active:"この保管庫は設定済みです。",
  already_configured:"端末の登録承認は設定済みです。上書きできません。",invalid_configuration:"端末登録用の設定ファイルが正しくありません。",
@@ -23,7 +24,11 @@ const page=(title,role,peer)=>'<!doctype html><html lang="ja"><meta charset="utf
 '<details id="vault-details" class="technical-details" hidden><summary>詳細情報</summary><dl class="identifier-list"><div><dt>保管庫ID</dt><dd><code id="vault-id"></code><button type="button" id="copy-vault-id">コピー</button></dd></div><div><dt>鍵の世代</dt><dd id="vault-epoch"></dd></div></dl><p id="vault-copy-status" role="status"></p></details>'+
 '</main><script defer src="/manage.js"></script></html>';
 // Keep browser code out of the Worker bundler. It executes in a different realm.
-const browserAdmin = String.raw`(function browserAdmin(messages){
+const browserAdmin = String.raw`(function browserAdmin(messages,english){
+  const language=document.documentElement?.lang??"en";
+  const t=(source,values={})=>(language==="ja"?source:english[source]??source)
+    .replace(/\{(\w+)\}/g,(placeholder,key)=>Object.hasOwn(values,key)?String(values[key]):placeholder);
+  class UiError extends Error {}
   const el=id=>document.getElementById(id),sharing=document.querySelector("main").dataset.role==="sharing";
   const base=sharing?"/api/sharing/manage/":"/api/threshold/manage/";
   let busy=false,info,noticeTimer,didFollowLink=false;
@@ -31,7 +36,7 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     const endpoint=!sharing&&["approve","revoke"].includes(action)?"/api/threshold/devices/"+action:base+action;
     const out=await fetch(endpoint,{method:"POST",redirect:"error",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
     const body=await out.json();
-    if(!out.ok)throw Error(messages[body.error]||"操作できませんでした（HTTP "+out.status+"）。");
+    if(!out.ok)throw new UiError(messages[body.error]?t(messages[body.error]):t("操作できませんでした（HTTP {status}）。",{status:out.status}));
     return body;
   }
   const show=(id,on)=>{el(id+"-section").hidden=!on;};
@@ -42,33 +47,33 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     return item;
   };
   async function copy(value,notice){
-    try{await navigator.clipboard.writeText(value.textContent);notice.textContent="IDをコピーしました。";}
+    try{await navigator.clipboard.writeText(value.textContent);notice.textContent=t("IDをコピーしました。");}
     catch{
       const range=document.createRange();range.selectNodeContents(value);
       const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
-      notice.textContent="選択したIDを手動でコピーしてください。";
+      notice.textContent=t("選択したIDを手動でコピーしてください。");
     }
   }
   function deviceCard(li,{name,code,deviceId,expiresAt}){
     const card=node("div","device-card");
-    card.append(node("strong","device-name",name||"登録端末"));
-    if(code)card.append(node("p","", "照合コード: "+code));
-    if(expiresAt)card.append(node("p","muted","申請期限: "+new Date(expiresAt*1000).toLocaleString("ja-JP")));
+    card.append(node("strong","device-name",name||t("登録端末")));
+    if(code)card.append(node("p","", t("照合コード: ")+code));
+    if(expiresAt)card.append(node("p","muted",t("申請期限: ")+new Date(expiresAt*1000).toLocaleString(language==="ja"?"ja-JP":"en")));
     const details=node("details","technical-details"), id=node("code",null,deviceId);
-    const copyButton=node("button",null,"コピー"), copyStatus=node("p","", "");
+    const copyButton=node("button",null,t("コピー")), copyStatus=node("p","", "");
     copyStatus.setAttribute("role","status");
-    copyButton.setAttribute("aria-label","端末IDをコピー");
+    copyButton.setAttribute("aria-label",t("端末IDをコピー"));
     copyButton.onclick=()=>copy(id,copyStatus);
-    details.append(node("summary",null,"端末ID"),id,copyButton,copyStatus);
+    details.append(node("summary",null,t("端末ID")),id,copyButton,copyStatus);
     card.append(details);
     li.append(card);
   }
   el("copy-vault-id").onclick=()=>copy(el("vault-id"),el("vault-copy-status"));
   async function refresh(){
     info=await request("status");
-    const labels={new:"未設定",setup:"初期設定中",active:"運用中",recovery:"新しい端末で復旧中"};
+    const labels={new:t("未設定"),setup:t("初期設定中"),active:t("運用中"),recovery:t("新しい端末で復旧中")};
     el("summary").hidden=false;
-    el("summary").textContent=labels[info.phase]??"状態を確認できません";
+    el("summary").textContent=labels[info.phase]??t("状態を確認できません");
     el("vault-details").hidden=!info.vaultId;
     el("vault-id").textContent=info.vaultId??"";
     el("vault-epoch").textContent=info.epoch??"";
@@ -82,15 +87,15 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     el("enrollment-list").replaceChildren(...queue.map(row=>{
       const li=node("li");
       deviceCard(li,{name:row.displayName,code:row.code,deviceId:row.deviceId,expiresAt:row.expiresAt});
-      for(const [action,caption] of [["approve-enrollment","端末登録を承認"],["reject-enrollment","却下"]]){
+      for(const [action,caption] of [["approve-enrollment",t("端末登録を承認")],["reject-enrollment",t("却下")]]){
         const b=document.createElement("button");
         b.className=action==="approve-enrollment"?"primary":"danger";
         b.textContent=caption;
         b.onclick=()=>run(async()=>{
-          if(!confirm(caption+"しますか？\n端末の表示名: "+(row.displayName??"なし")+"\n照合コード: "+row.code))return "";
+          if(!confirm(t(action==="approve-enrollment"?"端末登録を承認しますか？":"この申請を却下しますか？")+"\n"+t("端末の表示名: ")+(row.displayName??t("なし"))+"\n"+t("照合コード: ")+row.code))return "";
           await request(action,action==="approve-enrollment"?{requestId:row.id,code:row.code}:{requestId:row.id});
           await refresh();
-          return action==="approve-enrollment"?"端末登録を承認しました。データの閲覧許可は別です。":"端末登録の申請を却下しました。";
+          return action==="approve-enrollment"?t("端末登録を承認しました。データの閲覧許可は別です。"):t("端末登録の申請を却下しました。");
         },b);
         li.append(b);
       }
@@ -104,22 +109,22 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     }
     show("reserve",sharing&&info.phase==="active");show("promote",sharing&&info.phase==="recovery");
     el("recovery-request").textContent=info.recoveryReady
-      ?"復旧先の申請が届きました。本人: "+info.ownerSubject+" / 端末: "+info.recoveryDevice
-      :"新しい端末からの申請を待っています。「状態を更新」で確認できます。";
+      ?t("復旧先の申請が届きました。本人: {owner} / 端末: {device}",{owner:info.ownerSubject,device:info.recoveryDevice})
+      :t("新しい端末からの申請を待っています。「状態を更新」で確認できます。");
     el("promote").disabled=!info.recoveryReady;
     if(sharing)el("devices-link").hidden=info.phase==="new";
     el("device-list").replaceChildren(...(info.devices??[]).map(row=>{
       const li=document.createElement("li"),b=document.createElement("button");
       deviceCard(li,{name:row.displayName,code:row.code,deviceId:row.device_id});
       if(row.revoked_at!==null){
-        const badge=document.createElement("span");badge.className="badge";badge.textContent="アクセス停止済み";li.append(badge);return li;
+        const badge=document.createElement("span");badge.className="badge";badge.textContent=t("アクセス停止済み");li.append(badge);return li;
       }
       b.className="danger";
-      b.textContent="この端末のアクセスを停止";
+      b.textContent=t("この端末のアクセスを停止");
       b.onclick=()=>run(async()=>{
-        if(!confirm("この画面で端末のアクセスを停止しますか？\n"+(row.displayName?row.displayName+"\n":"")+(row.code?"照合コード: "+row.code:"端末ID: "+row.device_id)))return "";
+        if(!confirm(t("この画面で端末のアクセスを停止しますか？")+"\n"+(row.displayName?row.displayName+"\n":"")+(row.code?t("照合コード: ")+row.code:t("端末ID: ")+row.device_id)))return "";
         await request("revoke",sharing?{deviceId:row.device_id}:{vaultId:info.vaultId,deviceId:row.device_id});
-        await refresh();el("revoke-followup").hidden=false;return "この画面で端末のアクセスを停止しました。";
+        await refresh();el("revoke-followup").hidden=false;return t("この画面で端末のアクセスを停止しました。");
       },b);
       li.append(b);return li;
     }));
@@ -132,13 +137,13 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     if(section)section.append(notice);
     if(trigger)trigger.disabled=true;
     if(notice.dataset)notice.dataset.state="pending";
-    notice.textContent="処理中…";
+    notice.textContent=t("処理中…");
     try{
       notice.textContent=(await operation())||"";
       if(notice.dataset)notice.dataset.state="success";
       if(notice.textContent)noticeTimer=setTimeout(()=>{notice.textContent="";},6500);
     }catch(e){
-      notice.textContent=e.message;
+      notice.textContent=e instanceof UiError?e.message:t("操作を完了できませんでした");
       if(notice.dataset)notice.dataset.state="error";
     }finally{
       if(section?.hidden)el("summary").after(notice);
@@ -156,13 +161,13 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     names.every(x=>Object.hasOwn(p,x));
   for(const id of ["activate","install","approve"])el(id).onclick=()=>run(async()=>{
     const input=el(id+"-file"),file=input.files[0];
-    if(!file||file.size>4096)throw Error("対応する設定ファイルを選んでください。");
-    let p;try{p=JSON.parse(await file.text());}catch{throw Error("JSONファイルを読み込めませんでした。");}
+    if(!file||file.size>4096)throw new UiError(t("対応する設定ファイルを選んでください。"));
+    let p;try{p=JSON.parse(await file.text());}catch{throw new UiError(t("JSONファイルを読み込めませんでした。"));}
     if(!exact(p,allowedFiles[id]) || (id==="activate" &&
       !exact(p.reference,["vaultId","epoch","publicKey","publicShare","relayPublic"]))) {
-      throw Error("別の種類の資料です。暗号化バックアップや復旧キーは送信しません。");
+      throw new UiError(t("別の種類の資料です。暗号化バックアップや復旧キーは送信しません。"));
     }
-    await request(id,p);input.value="";await refresh();return "反映しました。";
+    await request(id,p);input.value="";await refresh();return t("反映しました。");
   },el(id));
   el("generate-key").onclick=()=>run(async()=>{
     if(sharing||info.phase!=="new"||info.storageReady)return "";
@@ -170,22 +175,22 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     const input=el("storage-key");
     if (!input.value) input.value=Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
     bytes.fill(0);
-    try{await navigator.clipboard.writeText(input.value);return "設定用の鍵をコピーしました。";}
-    catch{input.hidden=false;input.select();return "設定用の鍵を手動でコピーしてください。";}
+    try{await navigator.clipboard.writeText(input.value);return t("設定用の鍵をコピーしました。");}
+    catch{input.hidden=false;input.select();return t("設定用の鍵を手動でコピーしてください。");}
   },el("generate-key"));
   addEventListener("pagehide",()=>{el("storage-key").value="";});
   el("begin").onclick=()=>run(async()=>{
     const ownerSubject=el("owner-subject").value.trim();
     await request("begin",ownerSubject?{ownerSubject}:{});
-    await refresh();return "「この端末とデータの共有」で、所有者が初期設定を続けてください。";
+    await refresh();return t("「この端末とデータの共有」で、所有者が初期設定を続けてください。");
   },el("begin"));
   el("reserve").onclick=()=>run(async()=>{
-    if(!confirm("本人を確認し、失った端末を「端末の登録承認」と、この画面の両方でアクセスを停止しましたか？"))return "";
-    await request("reserve");await refresh();return "復旧先の端末で復旧画面を開いてください。";
+    if(!confirm(t("本人を確認し、失った端末を「端末の登録承認」と、この画面の両方でアクセスを停止しましたか？")))return "";
+    await request("reserve");await refresh();return t("復旧先の端末で復旧画面を開いてください。");
   },el("reserve"));
   el("promote").onclick=()=>run(async()=>{
-    if(!info.recoveryReady||!confirm("この復旧先の本人と端末を確認しましたか？"))return "";
-    await request("promote");await refresh();return "反映しました。";
+    if(!info.recoveryReady||!confirm(t("この復旧先の本人と端末を確認しましたか？")))return "";
+    await request("promote");await refresh();return t("反映しました。");
   },el("promote"));
   el("reload").onclick=()=>run(refresh);
   run(refresh);
@@ -202,12 +207,12 @@ export function managementPeerLink(env,role,actor) {
     return url.origin+"/manage";
   } catch{return undefined;}
 }
-export function managementAsset(path,role,peer){
+export function managementAsset(path,role,peer,language="en"){
   const headers={"cache-control":"no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer",
     "content-security-policy":"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"};
   if(path==="/manage.css")return new Response(uiTheme,{headers:{...headers,"content-type":"text/css; charset=utf-8"}});
-  return path==="/manage.js"?new Response(browserAdmin+"("+JSON.stringify(errors)+");",
+  return path==="/manage.js"?new Response(browserAdmin+"("+JSON.stringify(errors)+","+JSON.stringify(englishUi)+");",
     {headers:{...headers,"content-type":"text/javascript; charset=utf-8"}})
-    :new Response(page(role==="sharing"?"Passkey Vault｜保管庫の設定・復旧":"Passkey Vault｜端末の登録承認",role,peer),
-      {headers:{...headers,"content-type":"text/html; charset=utf-8"}});
+    :new Response(localizeMarkup(page(role==="sharing"?"Passkey Vault｜保管庫の設定・復旧":"Passkey Vault｜端末の登録承認",role,peer),language),
+      {headers:{...headers,"content-type":"text/html; charset=utf-8","Content-Language":language,"Vary":"Accept-Language"}});
 }
