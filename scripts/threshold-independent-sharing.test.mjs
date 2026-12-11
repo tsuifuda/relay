@@ -10,6 +10,7 @@ import { signThresholdSharingRequest } from "../packages/passkey-vault-sdk/src/t
 import { createThresholdDeliverySender, createThresholdReceiver, openThresholdDelivery } from "../packages/passkey-vault-sdk/src/threshold-delivery.mjs";
 import { prepareThresholdDeviceShare } from "../packages/passkey-vault-sdk/src/threshold-share-device.mjs";
 import { protectThresholdShare } from "../packages/passkey-vault-sdk/src/threshold-unlock.mjs";
+import { createThresholdSharingClient } from "../packages/passkey-vault-sdk/src/threshold-sharing-client.mjs";
 import { createThresholdShare } from "../packages/passkey-vault-sdk/src/threshold.mjs";
 
 const origin = "https://sharing.example.invalid", issuer = "https://sharing-test.cloudflareaccess.com";
@@ -84,6 +85,14 @@ test("independent sharing requires the pinned sharing device and addresses only 
   assert.equal(response.headers.get("cache-control"), "no-store");
   const ready = await response.json();
   assert.equal(await openThresholdDelivery(reader, readerKey, ready.packet, ready.sender, credentials(8)), share.secret);
+  const readerClient = createThresholdSharingClient({ origin, devices: {
+    prepareSharingSigner: async () => ({ enrollment: [b.proofKey, readerKey.recipientPublic],
+      sign: (scope, action, data) => signThresholdSharingRequest(b.privateKey, { ...scope, vaultId, deviceId: "b", action, data }) }),
+    prepareDelivery: async () => ({ applyAndUnlock: (packet, sender, provider) =>
+      openThresholdDelivery(reader, readerKey, packet, sender, provider) }),
+  }, fetcher: (url, input) => request(url.split("/").at(-1), JSON.parse(input.body), readerToken) });
+  assert.deepEqual(await readerClient.register(reader), { registered: true });
+  assert.equal(await (await readerClient.prepareReceive(reader))(credentials(8)), share.secret);
   assert.equal((await request("revoke", { vaultId, deviceId: "b" }, revokerToken)).status, 200);
   assert.equal((await request("delivery", await askB(), readerToken)).status, 403);
   assert.equal((await request("register", registerB, readerToken)).status, 403);

@@ -73,7 +73,7 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
     async fetch(request, env) {
       const url = new URL(request.url);
       const action = url.pathname.match(/^\/api\/sharing\/([a-z]+)$/)?.[1];
-      if (request.method !== "POST" || (!actions.has(action) && action !== "revoke")) return answer(404, { error: "not found" });
+      if (request.method !== "POST" || (!actions.has(action) && action !== "revoke" && action !== "session")) return answer(404, { error: "not found" });
       try {
         const config = settings(env);
         const { access, vault, epoch, owner, seed, pinnedProof, db } = config;
@@ -85,6 +85,12 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
         let p;
         try { p = await boundedJson(request); } catch { return answer(400, { error: "invalid request" }); }
 
+        if (action === "session") {
+          if (!p || Array.isArray(p) || typeof p !== "object" || Object.keys(p).length !== 0) {
+            return answer(400, { error: "invalid request" });
+          }
+          return answer(200, { vaultId: vault, subject: actor.subject, epoch });
+        }
         // This operator can remove access; they cannot initiate sharing or
         // change the pinned seed. Re-enrollment always uses a different ID.
         if (action === "revoke") {
