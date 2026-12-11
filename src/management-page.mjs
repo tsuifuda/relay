@@ -11,7 +11,7 @@ const page=(title,role,peer)=>'<!doctype html><html lang="ja"><meta charset="utf
  '<section id="storage-section" hidden><h2>ホスティング時に一度だけ鍵を設定する</h2><p>導入担当者が、ここで生成した値をCloudflare Workerのシークレット <code>THRESHOLD_MANAGEMENT_KEY</code> に登録します。初期設定後に変更すると保管したRelayの持ち分を開けなくなります。復旧キーとは別です。</p><button class="primary" id="generate-key">設定用の鍵を生成してコピー</button> <input id="storage-key" hidden readonly autocomplete="off" aria-label="設定用の鍵"></section>'+
 '<section id="install-section" hidden><h2>Relayを有効にする</h2><p>Relay用の設定を選んでください。暗号化バックアップや復旧キーはここで使いません。</p><label>Relay用の設定 <input type="file" id="install-file" accept=".json,application/json"></label> <button class="primary" id="install">Relay設定を反映</button></section>'+
 '<section id="approve-section" hidden><h2>端末登録を承認</h2><p>先に端末の本人を確認します。この操作では既存データの閲覧権限は渡りません。</p><label>端末の公開登録情報 <input type="file" id="approve-file" accept=".json,application/json"></label> <button class="primary" id="approve">端末登録を承認</button></section>'+
- '<section id="enrollment-section" hidden><h2>端末の登録申請</h2><p>本人のログイン情報と、端末に出る照合コードを確認してから承認します。この承認だけでは既存のデータを読めません。</p><p id="no-enrollments">承認待ちの端末はありません。</p><ul class="device-list" id="enrollment-list"></ul></section>'+
+ '<section id="enrollment-section" hidden><h2>端末の登録申請</h2><p>表示名は目印です。手元の端末、または本人に確認した端末の照合コードと一致する場合に承認してください。この承認だけでは既存のデータを読めません。</p><p id="no-enrollments">承認待ちの端末はありません。</p><ul class="device-list" id="enrollment-list"></ul></section>'+
 '<section id="devices-section" hidden><h2>端末の状態と失効</h2><ul class="device-list" id="device-list"></ul></section>'+
 '<section id="reserve-section" hidden><h2>所有端末をすべて失った場合</h2><p>失くした端末はRelayと共有サービスの両方で失効させます。復旧キーは管理者に渡しません。</p><button class="primary" id="reserve">新しい端末での復旧を許可</button></section>'+
 '<section id="promote-section" hidden><h2>復旧先へ切り替える</h2><p>所有者に<a href="/devices?recover=1">端末の復旧画面</a>を案内し、端末での復旧後、ここに申請が表示されます。本人と端末を確認してから承認してください。</p><p id="recovery-request"></p><button class="primary" id="promote">この復旧先を承認</button></section>'+
@@ -77,13 +77,13 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     el("no-enrollments").hidden=queue.length>0;
     el("enrollment-list").replaceChildren(...queue.map(row=>{
       const li=node("li");
-      deviceCard(li,{name:row.email,code:row.code,deviceId:row.deviceId,expiresAt:row.expiresAt});
+      deviceCard(li,{name:row.displayName,code:row.code,deviceId:row.deviceId,expiresAt:row.expiresAt});
       for(const [action,caption] of [["approve-enrollment","端末登録を承認"],["reject-enrollment","却下"]]){
         const b=document.createElement("button");
         b.className=action==="approve-enrollment"?"primary":"danger";
         b.textContent=caption;
         b.onclick=()=>run(async()=>{
-          if(!confirm(caption+"しますか？\n本人: "+row.email+"\n照合コード: "+row.code))return "";
+          if(!confirm(caption+"しますか？\n端末の表示名: "+(row.displayName??"なし")+"\n照合コード: "+row.code))return "";
           await request(action,action==="approve-enrollment"?{requestId:row.id,code:row.code}:{requestId:row.id});
           await refresh();
           return action==="approve-enrollment"?"端末登録を承認しました。データの閲覧許可は別です。":"端末登録の申請を却下しました。";
@@ -101,14 +101,14 @@ const browserAdmin = String.raw`(function browserAdmin(messages){
     el("devices-link").hidden=!sharing||info.phase==="new";
     el("device-list").replaceChildren(...(info.devices??[]).map(row=>{
       const li=document.createElement("li"),b=document.createElement("button");
-      deviceCard(li,{name:row.email??row.subject,code:row.code,deviceId:row.device_id});
+      deviceCard(li,{name:row.displayName,code:row.code,deviceId:row.device_id});
       if(row.revoked_at!==null){
         const badge=document.createElement("span");badge.className="badge";badge.textContent="失効済み";li.append(badge);return li;
       }
       b.className="danger";
       b.textContent="この端末を失効";
       b.onclick=()=>run(async()=>{
-        if(!confirm("このサービスで端末を失効させますか？\n"+(row.email?row.email+"\n":"")+(row.code?"照合コード: "+row.code:"端末ID: "+row.device_id)))return "";
+        if(!confirm("このサービスで端末を失効させますか？\n"+(row.displayName?row.displayName+"\n":"")+(row.code?"照合コード: "+row.code:"端末ID: "+row.device_id)))return "";
         await request("revoke",sharing?{deviceId:row.device_id}:{vaultId:info.vaultId,deviceId:row.device_id});
         await refresh();return "この端末を失効させました。もう一方のサービスでも失効させてください。";
       },b);

@@ -8,3 +8,4 @@
 .target-card { display:flex; gap:.65rem; align-items:center; overflow-wrap:anywhere; cursor:pointer; }
 .target-card input { flex:none; width:auto; margin:0; }
 .target-card input[type="radio"] { inline-size:1.1rem; block-size:1.1rem; min-block-size:0; padding:0; }
+.target-card-info { display:grid; gap:.1rem; min-inline-size:0; }

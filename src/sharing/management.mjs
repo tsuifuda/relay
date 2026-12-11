@@ -1,6 +1,7 @@
 import { p256 } from "@noble/curves/nist.js";
 import { hexToBytes } from "@noble/curves/utils.js";
 import { isSubject } from "../access.mjs";
+import { codeFor } from "../threshold/enrollment.mjs";
 
 const id = v => typeof v === "string" && /^[a-zA-Z0-9_.-]{1,128}$/.test(v);
 const random = prefix => prefix + crypto.randomUUID();
@@ -24,11 +25,21 @@ export async function managedSharingSettings(env) {
     SHARING_OWNER_PROOF:row.owner_proof ?? undefined, SHARING_RECOVERY_DEVICE:row.recovery_device ?? undefined };
 }
 
-export async function manageSharing(db, action, body, actor) {
+export async function manageSharing(db, action, body, actor, enrollment) {
   const cfg = await state(db);
   if (action==="status" && fields(body,[])) {
-    const devices = cfg ? (await db.prepare("SELECT device_id,subject,revoked_at FROM sharing_device WHERE vault_id=? ORDER BY device_id LIMIT 100")
+    const rows = cfg ? (await db.prepare("SELECT device_id,subject,proof_key,recipient_key,revoked_at FROM sharing_device WHERE vault_id=? ORDER BY device_id LIMIT 100")
       .bind(cfg.vault_id).all()).results : [];
+    const matches=new Map();
+    if(enrollment)for(let i=0;i<rows.length;i+=50){
+      const names=await enrollment.recipients(cfg.vault_id,rows.slice(i,i+50).map(d=>d.device_id),true).catch(()=>[]);
+      for(const d of names)matches.set(d.device_id,d);
+    }
+    const devices=await Promise.all(rows.map(async d=>{
+      const r=matches.get(d.device_id);
+      const displayName=r?.subject===d.subject&&r.proof_key===d.proof_key&&r.delivery_key===d.recipient_key?r.display_name:null;
+      return {device_id:d.device_id,subject:d.subject,revoked_at:d.revoked_at,displayName,code:await codeFor(d.proof_key).catch(()=>null)};
+    }));
     return result(200,{ phase:!cfg?"new":!cfg.reference?"setup":cfg.recovery_device?"recovery":"active",
       ...(cfg ? { vaultId:cfg.vault_id, epoch:cfg.epoch, ownerSubject:cfg.owner_subject, ownerDevice:cfg.owner_device,
         recoveryDevice:cfg.recovery_device, recoveryReady:cfg.recovery_ready===1, devices } : {} ) });

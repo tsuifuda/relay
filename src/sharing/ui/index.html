@@ -20,6 +20,14 @@
   <div id="relayRequest" class="inset" hidden>
     <p>照合コード：<strong class="mono" id="relayRequestCode"></strong></p>
     <p id="relayState" aria-live="polite"></p>
+    <p id="currentDeviceName" hidden></p>
+    <details id="deviceNameEditor" hidden>
+      <summary>端末の表示名（任意）</summary>
+      <label for="deviceDisplayName">表示名</label>
+      <input id="deviceDisplayName" type="text" maxlength="48" autocomplete="off" placeholder="例：仕事用iPad" aria-describedby="deviceNameHelp">
+      <p id="deviceNameHelp">管理者と共有する人に表示されます。メールアドレスは入力しないでください。空欄でも登録できます。</p>
+      <button id="saveDeviceName" type="button" hidden disabled>表示名を保存</button>
+    </details>
     <button class="primary" id="sendRelayRequest" hidden disabled>端末登録を申請</button>
   </div>
   <details id="registration" hidden><summary>Relay側の登録情報</summary>

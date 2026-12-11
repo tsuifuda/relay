@@ -12,7 +12,7 @@ const encoder = new TextEncoder();
 const answer = (status, data) => Response.json(data, { status, headers: {
   "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
 } });
-const actions = new Set(["register", "targets", "share", "delivery", "recovery-ready", "relay-enroll", "relay-status"]);
+const actions = new Set(["register", "targets", "share", "delivery", "recovery-ready", "relay-enroll", "relay-status", "relay-name"]);
 
 function point(value) {
   if (!hex(value, 65) || !value.startsWith("04")) throw Error("Invalid point");
@@ -67,7 +67,8 @@ function settings(env) {
 
 function valid(p, action, config, now) {
   return p?.action === action && p.vaultId === config.vault && p.epoch === config.epoch && id(p.deviceId) &&
-    Array.isArray(p.data) && p.data.length === ({ register: 2, share: 6, targets: 0, delivery: 0, "recovery-ready": 0, "relay-enroll": 2, "relay-status": 0 })[action] &&
+    Array.isArray(p.data) && (action==="relay-enroll"?[2,3].includes(p.data.length):
+      p.data.length===({register:2,share:6,targets:0,delivery:0,"recovery-ready":0,"relay-status":0,"relay-name":1})[action]) &&
     hex(p.nonce, 32) && hex(p.signature, 64) && Number.isSafeInteger(p.expiresAt) &&
     p.expiresAt > now && p.expiresAt <= now + 60;
 }
@@ -119,7 +120,7 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
           if (env.SHARING_OWNER_PROOF || env.SHARING_ACTIVE_REFERENCE) return answer(409,{error:"legacy configuration is active"});
           if (adminUI) return managementAsset(url.pathname,"sharing",managementPeerLink(env,"sharing",admin));
           let p;try {p=await boundedJson(request);}catch{return answer(400,{error:"invalid request"});}
-          return await manageSharing(env.SHARING_DB,manageAction,p,admin.subject);
+          return await manageSharing(env.SHARING_DB,manageAction,p,admin.subject,env.RELAY_ENROLLMENT);
         }
         const managed = await managedSharingSettings(env);
         if (!managed) return answer(409,{error:"sharing has not been initialized"});
@@ -190,16 +191,18 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
             !await verify(row.proof_key, access.origin, actor.subject, p)) return answer(403, { error: "not authorized" });
         if (action === "relay-status") {
           if (!management || !env.RELAY_ENROLLMENT) return answer(404,{error:"enrollment_disabled"});
-          return answer(200,{state:await env.RELAY_ENROLLMENT.status(vault,{deviceId:row.device_id,subject:actor.subject,
-            proofKey:row.proof_key,recipientPublic:row.recipient_key})});
+          const state=await env.RELAY_ENROLLMENT.status(vault,{deviceId:row.device_id,subject:actor.subject,
+            proofKey:row.proof_key,recipientPublic:row.recipient_key});
+          return answer(200,state);
         }
-        if (action === "relay-enroll") {
-          if (!management || !env.RELAY_ENROLLMENT || p.data[0]!==row.proof_key || p.data[1]!==row.recipient_key)
+        if (action === "relay-enroll" || action === "relay-name") {
+          if (!management || !env.RELAY_ENROLLMENT ||
+            (action==="relay-enroll"&&(p.data[0]!==row.proof_key || p.data[1]!==row.recipient_key)))
             return answer(403,{error:"invalid_enrollment"});
-          const { action,vaultId,deviceId,epoch,nonce,expiresAt,data,signature }=p;
-          const result=await env.RELAY_ENROLLMENT.submit({subject:actor.subject,email:actor.email,
-            request:{action,vaultId,deviceId,epoch,nonce,expiresAt,data,signature}});
-          return result?.state ? answer(result.status,{state:result.state})
+          const { vaultId,deviceId,epoch,nonce,expiresAt,data,signature }=p;
+          const payload={subject:actor.subject,request:{action,vaultId,deviceId,epoch,nonce,expiresAt,data,signature}};
+          const result=action==="relay-name"?await env.RELAY_ENROLLMENT.rename(payload):await env.RELAY_ENROLLMENT.submit(payload);
+          return result?.state ? answer(result.status,{state:result.state,displayName:result.displayName})
             : answer(result?.status ?? 503,{error:result?.error ?? "enrollment_unavailable"});
         }
         if (action === "recovery-ready") {
@@ -241,7 +244,7 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
             const a=approved?.get(r.device_id);
             if(approved&&(!a||a.subject!==r.subject||a.proof_key!==r.proof_key||a.delivery_key!==r.recipient_key))return [];
             return [{vaultId:vault,deviceId:r.device_id,subject:r.subject,epoch,proofKey:r.proof_key,
-              recipientPublic:r.recipient_key,...(a?.enrollment_email?{email:a.enrollment_email}:{})}];
+              recipientPublic:r.recipient_key,...(a?.display_name?{displayName:a.display_name}:{})}];
           }) });
         }
 

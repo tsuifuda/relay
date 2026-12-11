@@ -45,10 +45,18 @@ let identity, device, registerFallback, pendingShare, pendingReceive, locked = f
 const enrollmentMessages={not_requested:"データを読むには、まずこの端末の登録を申請してください。",
   pending:"申請済み。管理者の承認を待っています。",approved:"端末登録済み。",
   rejected:"申請は却下されました。管理者に確認してください。",unavailable:"この端末の登録を確認できません。管理者に確認してください。"};
-function setEnrollment(state){
+function setEnrollment(state,displayName=null){
+  const name=byId("currentDeviceName"),editor=byId("deviceNameEditor"),input=byId("deviceDisplayName");
   byId("relayState").textContent=enrollmentMessages[state]??enrollmentMessages.unavailable;
   controls.sendRelayRequest.hidden=state!=="not_requested";
   controls.sendRelayRequest.disabled=controls.sendRelayRequest.hidden;
+  name.hidden=!displayName;
+  name.textContent=displayName?"端末の表示名: "+displayName:"";
+  editor.hidden=state!=="not_requested"&&state!=="approved";
+  editor.open=state==="not_requested";
+  input.value=displayName??"";
+  controls.saveDeviceName.hidden=state!=="approved";
+  controls.saveDeviceName.disabled=controls.saveDeviceName.hidden;
 }
 async function renderTargets(targets){
   const list=byId("targetList");
@@ -61,8 +69,11 @@ async function renderTargets(targets){
     card.className="inset target-card";
     const radio=document.createElement("input");
     radio.type="radio"; radio.name="sharing-target"; radio.value=target.deviceId;
-    const info=document.createElement("span");
-    info.textContent=(target.email??("利用者ID: "+target.subject))+" / 照合コード: "+code;
+    const info=document.createElement("span"), name=document.createElement("strong"), fingerprint=document.createElement("span");
+    name.textContent=target.displayName??"表示名なし";
+    fingerprint.textContent="照合コード: "+code;
+    info.className="target-card-info";
+    info.append(name,fingerprint);
     card.append(radio,info); list.append(card);
     radio.addEventListener("change",async()=>{
       invalidateShare();
@@ -74,7 +85,7 @@ async function renderTargets(targets){
         const permit=await client.prepareSend(device,target);
         if(version!==selectionVersion||!radio.checked)return;
         pendingShare=permit;
-        note.textContent="共有先: "+info.textContent+"。端末に表示されている照合コードと見比べてください。";
+        note.textContent="共有先: "+name.textContent+"（"+code+"）。端末に表示されている照合コードと見比べてください。";
         controls.send.hidden=false; controls.send.disabled=false;
       }catch{
         if(version===selectionVersion)note.textContent="共有先を確認できません。状態を更新してください。";
@@ -179,8 +190,9 @@ async function refresh() {
   if(identity.relayEnrollment && (!isCandidate || localEpoch===identity.epoch)){
     byId("relayRequestCode").textContent = await relayEnrollmentCode(entry.proofKey);
     byId("relayRequest").hidden = false;
-    relayState=(await client.relayEnrollmentStatus(device)).state;
-    setEnrollment(relayState);
+    const status=await client.relayEnrollmentStatus(device);
+    relayState=status.state;
+    setEnrollment(relayState,status.displayName);
   }
   byId("recoverSection").hidden = !(isOwner || isCandidate) || localEpoch !== 0 || !identity.reference;
   byId("promotionSection").hidden = !isCandidate || localEpoch !== identity.epoch || identity.canRequestRecovery;
@@ -294,15 +306,34 @@ const actions = {
     controls.receive.hidden=true;
     return "閲覧設定が完了しました。この端末で暗号化されたデータを開けます。";
   },
+  async saveDeviceName(){
+    const input=byId("deviceDisplayName");
+    try {
+      const result=await client.saveRelayDisplayName(device,input.value.trim());
+      setEnrollment(result.state,result.displayName);
+      return "端末の表示名を保存しました。";
+    } catch(error) {
+      if(error.status===400)throw Error("表示名はメールアドレス以外の48文字以内で入力してください。");
+      throw Error("表示名を保存できませんでした。状態を更新してから試してください。");
+    }
+  },
   async sendRelayRequest(){
+    const entered=byId("deviceDisplayName").value.trim();
     try {
       controls.sendRelayRequest.disabled=true;
       byId("relayState").textContent="申請を送信中…";
-      const result=await client.requestRelayEnrollment(device);
-      setEnrollment(result.state);
+      const result=await client.requestRelayEnrollment(device,entered);
+      const confirmed=await client.relayEnrollmentStatus(device).catch(()=>null);
+      setEnrollment(confirmed?.state??result.state,confirmed?confirmed.displayName:entered);
       return "";
     } catch(error) {
-      setEnrollment("not_requested");
+      const confirmed=await client.relayEnrollmentStatus(device).catch(()=>null);
+      if(confirmed?.state&&confirmed.state!=="not_requested"){
+        setEnrollment(confirmed.state,confirmed.displayName);
+        return "";
+      }
+      setEnrollment("not_requested",entered);
+      if(error.status===400)throw Error("表示名はメールアドレス以外の48文字以内で入力してください。");
       if(error.status===429)throw Error("申請が多いため、時間をおいてもう一度試してください。");
       if(error.status===409)throw Error("Relayの初期設定や申請状況を管理者に確認してください。");
       throw Error("端末登録を申請できませんでした。状態を更新してもう一度試してください。");
