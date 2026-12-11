@@ -28,6 +28,8 @@
     <p><a id="saveBackup">暗号化バックアップを保存</a></p>
     <label>復旧キー <input id="newKey" readonly autocomplete="off"></label>
     <button id="copyNewKey" disabled>復旧キーをコピー</button>
+    <p><label><input type="checkbox" id="setupSaved"> 4つの初期設定資料を保存しました。バックアップと復旧キーは別々に保管します</label></p>
+    <button id="saveInitialShare" disabled>パスキーで初回の持ち分を保存</button>
     <p>復旧キーは暗号化バックアップと別に保管します。RelayにはRelay用の設定だけを渡してください。</p>
   </div>
 </section>
@@ -44,6 +46,11 @@
   <label>復旧キー <input id="recoveryKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
   <button id="checkBackup" disabled>復旧資料を確認</button>
   <button id="recoverOwner" disabled>パスキーでこの端末に保存</button>
+</section>
+<section id="promotionSection" hidden aria-labelledby="promotion">
+  <h2 id="promotion">復旧した端末への切り替え</h2>
+  <p>表示された公開情報を共有サービスの運用者に渡してください。運用者が照合して切り替えるまでは、この端末から共有できません。</p>
+  <pre id="promotionDetails"></pre>
 </section>
 <output role="status" id="status">接続を確認中</output>
 </main>

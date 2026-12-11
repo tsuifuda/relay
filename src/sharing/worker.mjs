@@ -44,6 +44,9 @@ function settings(env) {
   if (!env.SHARING_DB || !id(vault) || !Number.isSafeInteger(epoch) || epoch < 1 ||
       !isSubject(owner) || !id(seed)) throw Error("Missing independent sharing configuration");
   const setupOnly = env.SHARING_SETUP_ONLY === "1";
+  const recoveryDevice = env.SHARING_RECOVERY_DEVICE;
+  if (recoveryDevice !== undefined && (!id(recoveryDevice) || recoveryDevice === seed || setupOnly ||
+      !env.SHARING_ACTIVE_REFERENCE)) throw Error("Invalid independent recovery configuration");
   if (setupOnly && (epoch !== 1 || env.SHARING_ACTIVE_REFERENCE || pinnedProof)) {
     throw Error("Setup mode cannot be used on an initialized vault");
   }
@@ -57,7 +60,7 @@ function settings(env) {
     const { publicShare, relayPublic, publicKey } = data;
     reference = { vaultId: vault, epoch, publicShare, relayPublic, publicKey };
   }
-  return { access, vault, epoch, owner, seed, pinnedProof, reference, setupOnly, db: env.SHARING_DB };
+  return { access, vault, epoch, owner, seed, pinnedProof, reference, setupOnly, recoveryDevice, db: env.SHARING_DB };
 }
 
 function valid(p, action, config, now) {
@@ -92,7 +95,7 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
       }
       try {
         const config = settings(env);
-        const { access, vault, epoch, owner, seed, pinnedProof, reference, setupOnly, db } = config;
+        const { access, vault, epoch, owner, seed, pinnedProof, reference, setupOnly, recoveryDevice, db } = config;
         if (url.origin !== access.origin || (!ui && request.headers.get("origin") !== access.origin)) {
           return answer(403, { error: "origin rejected" });
         }
@@ -117,7 +120,7 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
             return answer(400, { error: "invalid request" });
           }
           return answer(200, { vaultId: vault, subject: actor.subject, epoch,
-            setupOnly, ...(actor.subject === owner ? { ownerDevice: seed, reference } : {}) });
+            setupOnly, ...(actor.subject === owner ? { ownerDevice: seed, recoveryDevice, reference } : {}) });
         }
         if (setupOnly) return answer(403, { error: "sharing has not been configured" });
         // This operator can remove access; they cannot initiate sharing or
@@ -134,6 +137,7 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
         if (action === "register") {
           const [proof, recipient] = p.data;
           try { point(proof); point(recipient); } catch { return answer(400, { error: "invalid key" }); }
+          if (p.deviceId === recoveryDevice && actor.subject !== owner) return answer(403, { error: "not authorized" });
           if ((p.deviceId === seed || proof === pinnedProof) &&
               !(p.deviceId === seed && proof === pinnedProof && actor.subject === owner)) {
             return answer(403, { error: "not authorized" });
@@ -151,6 +155,7 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
         if (!row || row.revoked_at !== null || row.subject !== actor.subject ||
             !await verify(row.proof_key, access.origin, actor.subject, p)) return answer(403, { error: "not authorized" });
         if (action === "delivery") {
+          if (p.deviceId === recoveryDevice) return answer(403, { error: "not authorized" });
           // Recheck recipient and source state in the same statement.
           const packet = await db.prepare(`SELECT d.device_id, d.sender_key, d.recipient_key, d.device_public, d.enc, d.ct
             FROM sharing_delivery d
@@ -170,15 +175,15 @@ export function createSharingWorker({ resolveKeys, now = () => Math.floor(Date.n
         }
         if (action === "targets") {
           const { results } = await db.prepare(`SELECT r.device_id,r.subject,r.recipient_key FROM sharing_device r
-            WHERE r.vault_id=? AND r.device_id<>? AND r.revoked_at IS NULL AND NOT EXISTS
+            WHERE r.vault_id=? AND r.device_id<>? AND r.device_id<>? AND r.revoked_at IS NULL AND NOT EXISTS
               (SELECT 1 FROM sharing_delivery d WHERE d.vault_id=r.vault_id AND d.device_id=r.device_id AND d.epoch=?)
-            ORDER BY r.device_id LIMIT 50`).bind(vault, seed, epoch).all();
+            ORDER BY r.device_id LIMIT 50`).bind(vault, seed, recoveryDevice ?? seed, epoch).all();
           return answer(200, { targets: results.map(r => ({ vaultId: vault, deviceId: r.device_id, subject: r.subject,
             epoch, recipientPublic: r.recipient_key })) });
         }
 
         const [device, recipient, sender, sharePublic, enc, ct] = p.data;
-        if (!id(device) || device === seed || !hex(ct, 48)) return answer(400, { error: "invalid packet" });
+        if (!id(device) || device === seed || device === recoveryDevice || !hex(ct, 48)) return answer(400, { error: "invalid packet" });
         try { [recipient, sender, sharePublic, enc].forEach(point); } catch { return answer(400, { error: "invalid packet" }); }
         const delivered = await db.prepare(`INSERT INTO sharing_delivery
             (vault_id,device_id,epoch,source_id,sender_key,recipient_key,device_public,enc,ct)

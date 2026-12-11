@@ -8,9 +8,15 @@ const controls = Object.fromEntries([...document.querySelectorAll("button")].map
 const devices = createThresholdBrowserStore();
 const client = createThresholdSharingClient({ devices });
 const setupUrls = [];
+const recoveryMode = new URLSearchParams(location.search).get("recover") === "1";
+let initialKit;
+let initialSaved = false;
 function clearSetup() {
   for (const url of setupUrls.splice(0)) URL.revokeObjectURL(url);
   for (const id of ["saveRelay", "saveReference", "saveBackup"]) byId(id).removeAttribute("href");
+  initialKit = undefined;
+  byId("setupSaved").checked = false;
+  controls.saveInitialShare.disabled = true;
   byId("newKey").value = "";
   byId("setupDownloads").hidden = true;
   controls.copyNewKey.disabled = true;
@@ -42,6 +48,7 @@ async function loadSession() {
 async function refresh() {
   const current = await loadSession();
   if (current.subject !== identity.subject || current.vaultId !== identity.vaultId) throw Error("アカウントが変わりました。開き直してください");
+  if (recoveryMode && current.recoveryDevice !== device.deviceId) throw Error("復旧先が変更されました。開き直してください。");
   identity = current;
   const entry = await devices.getDevice(device);
   controls.check.disabled = false;
@@ -61,7 +68,9 @@ async function refresh() {
   }, null, 2);
   if (identity.setupOnly) {
     byId("setupSection").hidden = false;
-    controls.makeSetup.disabled = setupUrls.length > 0;
+    const hasShare = await devices.deviceEpoch(device) > 0;
+    controls.makeSetup.disabled = hasShare || setupUrls.length > 0;
+    if (hasShare) return "初回の持ち分は保存済みです。運用者が初期設定専用モードを解除してください。";
     return "初期設定専用モードです。資料を作成し、別々に保存してください。";
   }
   byId("setupSection").hidden = true;
@@ -69,7 +78,15 @@ async function refresh() {
   const localEpoch = await devices.deviceEpoch(device);
   const isOwner = identity.ownerDevice === device.deviceId;
   byId("shareSection").hidden = !isOwner;
-  byId("recoverSection").hidden = !isOwner || localEpoch !== 0 || !identity.reference;
+  const isCandidate = identity.recoveryDevice === device.deviceId && recoveryMode;
+  byId("recoverSection").hidden = !(isOwner || isCandidate) || localEpoch !== 0 || !identity.reference;
+  byId("promotionSection").hidden = !isCandidate || localEpoch !== identity.epoch;
+  if (!byId("promotionSection").hidden) {
+    byId("promotionDetails").textContent = JSON.stringify({
+      vaultId: identity.vaultId, epoch: identity.epoch, publicKey: identity.reference.publicKey,
+      ownerSubject: identity.subject, ownerDevice: device.deviceId, ownerProof: entry.proofKey,
+    }, null, 2);
+  }
   controls.checkBackup.disabled = byId("recoverSection").hidden;
   if (isOwner && localEpoch === identity.epoch) {
     targets = await client.listTargets(device);
@@ -81,6 +98,9 @@ async function refresh() {
     byId("targets").disabled = true;
     controls.confirm.disabled = true;
   }
+  if (isCandidate) return localEpoch === identity.epoch
+    ? "持ち分を復旧しました。運用者による共有元の切り替えを待っています。"
+    : "保存済みの復旧資料を使って持ち分を戻してください。";
   if (!isOwner && localEpoch < identity.epoch) {
     try { pendingReceive = await client.prepareReceive(device, identity.epoch); }
     catch (e) { if (e.status === 403) return "登録済み。共有が届くまでお待ちください。"; throw e; }
@@ -94,7 +114,9 @@ const actions = {
     if (!identity.setupOnly || identity.epoch !== 1 || setupUrls.length) throw Error("新規の初期設定ではありません");
     const metadata = await devices.getDevice(device);
     if (!metadata?.proofKey) throw Error("先にこの端末を登録してください");
+    if (await devices.deviceEpoch(device) !== 0) throw Error("初回の持ち分はすでに保存済みです");
     const kit = await createThresholdOwnerSetup(device.vaultId);
+    initialKit = { reference: kit.reference, backup: kit.backup, recoveryKey: kit.recoveryKey };
     download("saveRelay", "passkey-vault-relay-setup.json", kit.relaySetup);
     download("saveReference", "passkey-vault-sharing-reference.json", {
       reference: kit.reference, ownerSubject: identity.subject, ownerDevice: device.deviceId, ownerProof: metadata.proofKey,
@@ -105,6 +127,22 @@ const actions = {
     controls.copyNewKey.disabled = false;
     controls.makeSetup.disabled = true;
     return "初期設定資料を作成しました。保存したら運用者が初期設定専用モードを解除してください。";
+  },
+  async saveInitialShare() {
+    if (!initialKit || initialSaved || !byId("setupSaved").checked) throw Error("バックアップと復旧キーを別々に保存してください");
+    // Prepare offline, then require a fresh click for the passkey ceremony.
+    if (!pendingRecovery) {
+      pendingRecovery = await devices.prepareOwnerInstall(device, initialKit.reference, initialKit.backup, initialKit.recoveryKey);
+      controls.saveInitialShare.textContent = "パスキーで初回設定を完了";
+      return "持ち分を確認しました。もう一度ボタンを押して保存してください。";
+    }
+    const prepared = pendingRecovery;
+    pendingRecovery = undefined;
+    await prepared.install();
+    initialSaved = true;
+    clearSetup();
+    await refresh();
+    return "初回の持ち分をこの端末に保存しました。";
   },
   async copyNewKey() {
     const input = byId("newKey");
@@ -177,6 +215,11 @@ for (const [name, button] of Object.entries(controls)) button.addEventListener("
   finally { locked = false; }
 });
 byId("targets").addEventListener("change", invalidateShare);
+byId("setupSaved").addEventListener("change", () => {
+  invalidateRecovery();
+  controls.saveInitialShare.textContent = "パスキーで初回の持ち分を保存";
+  controls.saveInitialShare.disabled = !byId("setupSaved").checked || !initialKit || initialSaved;
+});
 for (const name of ["backup", "recoveryKey"]) byId(name).addEventListener("input", invalidateRecovery);
 addEventListener("pagehide", () => { invalidateRecovery(); clearSetup(); });
 
@@ -184,12 +227,11 @@ async function start() {
   if (!isSecureContext || !globalThis.PublicKeyCredential) throw Error("HTTPSとパスキーに対応したブラウザが必要です");
   identity = await loadSession();
   byId("identity").textContent = identity.subject + " / " + identity.vaultId;
+  if (recoveryMode && !identity.recoveryDevice) throw Error("共有サービスの運用者が復旧を許可していません");
   const key = "pv-device:" + identity.vaultId + ":" + identity.subject;
-  let deviceId = localStorage.getItem(key);
-  if (!deviceId) {
-    deviceId = identity.ownerDevice || crypto.randomUUID();
-    localStorage.setItem(key, deviceId);
-  }
+  const deviceId = recoveryMode ? identity.recoveryDevice
+    : (identity.ownerDevice || localStorage.getItem(key) || crypto.randomUUID());
+  if (!recoveryMode) localStorage.setItem(key, deviceId);
   device = { vaultId: identity.vaultId, deviceId };
   show(await refresh());
 }
