@@ -1,43 +1,40 @@
 # Passkey Vault Relay
 
-**普段は読まない個人情報を、アプリサーバーに復号鍵を預けずに保管。必要なときだけ、許可した担当者が開く。**
+English · [日本語](README.ja.md)
 
-問い合わせや通報の本人情報、申請フォームの氏名・住所、開示対応用の記録。サービスのDBやバックアップに置くのは暗号文。担当者に鍵を渡すときも、Workerは受取人向けに暗号化された鍵だけを扱い、復号は利用アプリ側で行います。
+**Keep sensitive fields in your app database encrypted, while letting approved people open them in their browser.** Passkey Vault Relay is the self-hosted half of the decryption process, not a database for your application records.
 
-## 何ができる？
+> This repository describes the unreleased threshold-decryption version and its matching [SDK source](https://github.com/BatakoStudio/passkey-vault-sdk). The previous standalone setup remains available at the [v0.1.0 tag](https://github.com/BatakoStudio/passkey-vault-relay/tree/v0.1.0). There is no automatic migration of existing standalone records.
 
-- **機密項目だけ暗号化**：日時・状態などは今までどおり一覧・検索に使い、氏名やIPなど選んだ項目だけSDKで暗号化。
-- **担当者を指名して鍵を渡す**：招待リンクだけでは受け取れません。Cloudflare Accessで本人確認し、承認者が指名した受取人だけに渡します。
-- **鍵の保存先を選ぶ**：中継だけなら受領後にWorkerから鍵のコピーを削除。サーバー保管なら暗号化したまま残し、本人がパスキーで再取得できます。失効後の再取得は拒否します。
-- **復旧と鍵更新**：SDKでオフライン復旧用バックアップと次の鍵を作成できます。いつ切り替えるか、新しい担当者を誰にするかは利用アプリと運用者が決めます。
+## Three roles
 
-**向いているのは**、機密項目を保管するけれど、普段のサーバー処理ではその中身を使わないサービスです。住所での一括検索・自動発送など、サーバーが平文を日常的に使う部分には、そのままでは向きません。
+| Component | Responsibility |
+| --- | --- |
+| Your app + SDK | Encrypts selected fields with the vault public key and stores ciphertext in your database. The browser displays the plaintext after decryption. |
+| Sharing service | Serves the device, sharing and recovery screens from its own HTTPS origin. An existing authorized device encrypts its share for the recipient. |
+| Relay | Approves device registration and uses its own share to provide a record-specific decryption contribution for authenticated, approved devices. It does not receive the browser’s share or the recovery key. |
 
-## はじめる
+A Relay administrator can approve registration, but **that action alone does not let a new device read existing data**. The existing authorized device must grant sharing separately. Revoke lost devices in both services; revocation prevents new cooperation and does not take back plaintext or other material already copied.
 
-Node.js 22.16+ と npm が必要です。
+## Set up a test deployment
+
+1. Use matching threshold SDK and Relay revisions. Set up the Relay Worker and the Sharing Worker from [wrangler.threshold.jsonc](wrangler.threshold.jsonc) and [wrangler.sharing.jsonc](wrangler.sharing.jsonc). Use separate HTTPS origins, D1 databases, Access applications, and deployment permissions. Follow the [managed setup guide (Japanese)](docs/deployment.md#管理画面から設定する場合新規の閾値版), including the private enrollment binding.
+2. Apply `migrations-threshold` to Relay’s D1 and `migrations-sharing` to Sharing’s D1. Build the device screen with `npm run build:sharing-ui`. On the Sharing origin, start setup at `/manage` and register the owner at `/devices`. Keep the encrypted backup and matching recovery key in separate places. Finish setup in each service’s own management screen.
+3. Grant a test device access and verify registration alone is insufficient. Confirm that the same ciphertext can be read after sharing and recovery, and that a revoked device cannot obtain a new decryption contribution.
+
+The [API guide (Japanese)](docs/api.md#閾値版の管理api) explains server integration. Test fixtures, including `/verify`, its saving API and its database migration, are not part of the deployment above.
+
+## Check from source
+
+Place the matching independent SDK checkout at `packages/passkey-vault-sdk` for the source integrations and UI build. Install dependencies in both checkouts (Node.js 22.16+):
 
 ```sh
 npm ci
-npm run test:all
-npm run dev
+npm --prefix packages/passkey-vault-sdk ci
+npm run test:threshold:integration
+npm run build:sharing-ui
 ```
 
-ローカルWorkerは起動時にローカルD1を初期化します。トップは紹介だけ、操作画面やサンプルアプリは同梱していません。ローカルの模擬認証モードは配布用の設定では無効です。
+## Security boundary
 
-| やりたいこと | ガイド |
-| --- | --- |
-| 自分のCloudflareで動かす | [導入手順](docs/deployment.md) |
-| 自分のアプリに組み込む | [SDK](https://github.com/BatakoStudio/passkey-vault-sdk)・[APIと鍵の流れ](docs/api.md) |
-| 鍵を更新・復旧する | [運用手順とセキュリティ上の境界](docs/operations.md) |
-| テストを確認する | [検証コマンドと未検証項目](docs/testing.md) |
-
-WorkerとSDKは独立しています。SDKはアプリ側にインストールします。Relay Workerは実行時にSDKを読み込みません。
-
-```sh
-npm install @batakostudio/passkey-vault-sdk@0.1.0
-```
-
-このRelayで動作確認した組み合わせは [SDK 0.1.0](https://www.npmjs.com/package/@batakostudio/passkey-vault-sdk/v/0.1.0) です。SDKを更新する場合は[統合テスト](docs/testing.md)で組み合わせを確認してください。
-
-**守れる範囲**：復号鍵を別に守れれば、DBのコピーだけでは保護した項目を読めません。一方、改ざんされた配信JavaScript、侵害された端末、すでにコピーされた平文・鍵は守れません。既存データやログの平文が自動で消えるわけでもありません。実データに使う前に、導入先で認証・失効・復旧の検証を行ってください。
+The separation assumes Relay operators **cannot also deploy code to the Sharing or recovery origin** or obtain client recovery material. Use independent control and verify it in your own deployment. A compromised reader or tampered browser code may expose decrypted data. There is no independent security audit claimed, and a fresh deployment with independent production permissions still needs validation before use with real sensitive data.
