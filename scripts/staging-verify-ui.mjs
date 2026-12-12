@@ -63,5 +63,5 @@ el("verifyLoadKit").onclick = () => run(async () => {
   el("backup").dispatchEvent(new Event("input"));
   el("recoveryKey").value = recoveryKey;
   el("recoveryKey").dispatchEvent(new Event("input"));
-  return t("検証専用の復旧資料を入力しました。「復旧資料を確認」を押してください。");
+  return t("検証用のバックアップファイルと復旧コードを入力しました。「復旧する」を押してください。");
 });

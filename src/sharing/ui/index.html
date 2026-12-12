@@ -33,22 +33,22 @@
   <details id="registration" hidden><summary>端末の登録承認に必要な情報</summary>
     <p>端末の登録を担当する管理者が端末の登録を承認します。データの閲覧許可は別です。</p>
     <pre id="registrationDetails"></pre>
-    <p><a class="button-link" id="saveRegistration">端末の公開登録情報を保存</a></p>
+    <p><a class="button-link" id="saveRegistration">この端末の確認ファイルを保存</a></p>
   </details>
 </section>
 <section id="setupSection" hidden aria-labelledby="setup">
   <h2 id="setup">保管庫の初期設定（所有者向け）</h2>
-  <p>保管庫を初めて作るときだけ使います。端末を失った場合は、新しい保管庫を作らず、バックアップファイルと復旧キーを使ってください。</p>
+  <p>保管庫を初めて作るときだけ使います。端末を失った場合は、新しい保管庫を作らず、バックアップファイルと復旧コードを使ってください。</p>
   <button class="primary" id="makeSetup" disabled>バックアップと設定ファイルを作る</button>
   <div id="setupDownloads" class="inset" hidden>
-    <p><a class="button-link" id="saveRelay">端末登録用の設定を保存</a></p>
-    <p><a class="button-link" id="saveReference">保管庫の公開設定を保存</a></p>
-    <p><a class="button-link" id="saveBackup">暗号化バックアップを保存</a></p>
-    <label>復旧キー <input id="newKey" readonly autocomplete="off"></label>
-    <button id="copyNewKey" disabled>復旧キーをコピー</button>
-    <label><input type="checkbox" id="setupSaved"> 各ファイルを保存し、暗号化バックアップと復旧キーは別々に保管しました</label>
+    <p><a class="button-link" id="saveRelay">サービスの初期設定ファイルを保存</a></p>
+    <p><a class="button-link" id="saveReference">保管庫の設定ファイルを保存</a></p>
+    <p><a class="button-link" id="saveBackup">バックアップファイルを保存</a></p>
+    <label>復旧コード <input id="newKey" readonly autocomplete="off"></label>
+    <button id="copyNewKey" disabled>復旧コードをコピー</button>
+    <label><input type="checkbox" id="setupSaved"> 各ファイルを保存し、バックアップファイルと復旧コードは別々に保管しました</label>
     <button class="primary" id="saveInitialShare" disabled>初期設定を完了</button>
-    <p>復旧キーは暗号化バックアップと別に保管します。「端末の登録承認」には端末登録用の設定だけを渡してください。</p>
+    <p>バックアップファイルと復旧コードは手元に別々に保管してください。サービスの初期設定ファイルには秘密の情報が入っています。「端末の登録承認」を担当する管理者にだけ渡してください。</p>
   </div>
 </section>
 <section id="shareSection" hidden aria-labelledby="share">
@@ -59,21 +59,21 @@
   <button class="primary" id="send" hidden disabled>この端末に共有</button>
 </section>
 <section id="recoverSection" hidden aria-labelledby="recover">
-  <h2 id="recover">暗号化バックアップと復旧キーで端末を復旧</h2>
-  <p>暗号化バックアップと、それに対応する復旧キーを使います。復旧キーはサーバーには送られません。</p>
-  <label>暗号化バックアップ <input type="file" id="backup" accept=".json,application/json"></label>
-  <label>復旧キー <input id="recoveryKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <h2 id="recover">端末を復旧する</h2>
+  <p>保存しておいたバックアップファイルを選び、一緒に発行された復旧コードを入力してください。どちらもサーバーには送られません。</p>
+  <label>バックアップファイル <input type="file" id="backup" accept=".json,application/json"></label>
+  <label>復旧コード <input id="recoveryKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
   <button class="primary" id="recoverOwner" disabled>復旧する</button>
 </section>
 <section id="promotionSection" hidden aria-labelledby="promotion">
   <h2 id="promotion">復旧した端末への切り替え</h2>
-  <p>表示された公開情報を保管庫を管理する人に渡してください。運用者が照合して切り替えるまでは、この端末から共有できません。</p>
+  <p>下のボタンでファイルを保存し、保管庫の管理者に渡してください。管理者がこの端末への切り替えを承認すると、データを共有できます。</p>
   <pre id="promotionDetails"></pre>
-  <p><a class="button-link" id="savePromotion">復旧先の公開情報を保存</a></p>
+  <p><a class="button-link" id="savePromotion">復旧した端末の確認ファイルを保存</a></p>
 </section>
 <details id="deviceDetails" class="technical-details" hidden>
   <summary>詳細情報</summary>
-  <p>管理者への問い合わせや、設定の照合に使う内部IDです。端末の承認・共有には照合コードを使います。</p>
+  <p>管理者に問い合わせるときに使うIDです。端末の承認・共有には照合コードを使います。</p>
   <dl class="identifier-list">
     <div><dt>保管庫ID</dt><dd><code id="detailVault"></code><button type="button" data-copy="detailVault" aria-label="保管庫IDをコピー">コピー</button></dd></div>
     <div><dt>端末ID</dt><dd><code id="detailDevice"></code><button type="button" data-copy="detailDevice" aria-label="端末IDをコピー">コピー</button></dd></div>

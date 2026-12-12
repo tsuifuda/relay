@@ -163,14 +163,14 @@ test("all prior devices stay revoked while a new browser restores from the curre
     }
     const backup = () => admin.js(`fetch("/admin/backup",{method:"POST",headers:{
       "content-type":"application/json","x-fixture-token":sessionStorage.getItem("pv-admin")},body:"{}"}).then(r=>r.json())`);
-    await admin.press("backup", "復旧資料を取得しました");
+    await admin.press("backup", "バックアップファイルと復旧コードを用意しました");
     const stale = await backup();
     assert.equal(stale.backup.epoch, 1);
     await admin.clickInList(codes[0], "revoke");
     await admin.wait("失効しました");
     await admin.press("rotate", "鍵を更新しました");
     assert.equal(await admin.js("document.getElementById('issuedKit').hidden && !document.getElementById('issuedKey').value"), true);
-    await admin.press("backup", "復旧資料を取得しました");
+    await admin.press("backup", "バックアップファイルと復旧コードを用意しました");
     assert.match(await admin.js("document.getElementById('backupFile').download"), /^passkey-vault-recovery-generation-2-[a-f0-9]{16}\.json$/);
     assert.deepEqual(await admin.js(`(() => {
       const link = document.getElementById("recoveryPdf");
@@ -199,7 +199,7 @@ test("all prior devices stay revoked while a new browser restores from the curre
     })()`);
     await input(stale);
     await admin.clickInList(code, "restore");
-    await admin.wait("現在の世代のバックアップ");
+    await admin.wait("最新のバックアップファイル");
     assert.equal(await replacement.js("document.getElementById('openRecord').disabled"), true);
     await input(current);
     await admin.clickInList(code, "restore");

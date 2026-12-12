@@ -65,7 +65,7 @@ const labId = id => typeof id === "string" && /^lab-[0-9a-f]{32}$/.test(id);
 const extra = '<script defer src="/devices.js"></script><script defer src="/verify.js"></script>';
 const html = (await readFile("src/sharing/ui/index.html", "utf8"))
   .replace('<script defer src="/devices.js"></script>', extra)
-  .replace("</main>", '<section><h2>Cloudflare接続の検証</h2><div id="verifyKit" hidden><button id="verifyLoadKit">検証用の復旧資料を入力</button></div><div id="verifyAdmin" hidden><select id="verifyDevices"></select><button id="verifyApprove" disabled>Relayで端末を承認</button></div><button id="verifyCheck">ログの状態を確認</button><button id="verifyOpen" disabled>架空ログを開く</button><output role="status" id="verifyStatus"></output></section></main>');
+  .replace("</main>", '<section><h2>Cloudflare接続の検証</h2><div id="verifyKit" hidden><button id="verifyLoadKit">検証用ファイルと復旧コードを入力</button></div><div id="verifyAdmin" hidden><select id="verifyDevices"></select><button id="verifyApprove" disabled>Relayで端末を承認</button></div><button id="verifyCheck">ログの状態を確認</button><button id="verifyOpen" disabled>架空ログを開く</button><output role="status" id="verifyStatus"></output></section></main>');
 const devicesSrc = resolve("src/sharing/ui/devices.mjs");
 const assets = {
   "/devices.html": ["text/html; charset=utf-8", localizeMarkup(html,"en")],

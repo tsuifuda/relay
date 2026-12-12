@@ -123,12 +123,12 @@ async function readBackupFile() {
   updateRecoveryButton();
   const file=input.files[0], reference=identity.reference;
   if(!file)return;
-  if(file.size>2048){show(t("暗号化バックアップファイルを選んでください。"));return;}
+  if(file.size>2048){show(t("バックアップファイルを選んでください。"));return;}
   try{
     const backup=JSON.parse(await file.text());
     if(version!==backupVersion)return;
     if(!reference || backup?.format!=="threshold-offline-device-recovery-v2" || backup.epoch!==reference.epoch || backup.publicShare!==reference.publicShare){
-      show(t("この保管庫の、現在の世代のバックアップファイルを選んでください。"));
+      show(t("この保管庫の最新のバックアップファイルを選んでください。"));
       return;
     }
     selectedBackup=backup;
@@ -181,7 +181,7 @@ async function refresh() {
     const hasShare = await devices.deviceEpoch(device) > 0;
     controls.makeSetup.disabled = hasShare || setupUrls.length > 0;
     if (hasShare) return t("この端末の初期設定は済んでいます。管理者による有効化を待っています。");
-    return t("暗号化バックアップと復旧キーを作成し、別々に保管してください。");
+    return t("バックアップファイルと復旧コードを作成し、別々に保管してください。");
   }
   byId("setupSection").hidden = true;
   await client.register(device);
@@ -219,7 +219,7 @@ async function refresh() {
   else await renderTargets([]);
   if (isCandidate) return localEpoch === identity.epoch
     ? t("この端末での復旧が済みました。管理者の確認を待っています。")
-    : t("保存した暗号化バックアップと復旧キーを使って、この端末を復旧してください。");
+    : t("保存したバックアップファイルと復旧コードを使って、この端末を復旧してください。");
   if (!isOwner && localEpoch < identity.epoch) {
     if(relayState&&relayState!=="approved")return "";
     try { pendingReceive = await client.prepareReceive(device, identity.epoch); }
@@ -249,10 +249,10 @@ const actions = {
     byId("setupDownloads").hidden = false;
     controls.copyNewKey.disabled = false;
     controls.makeSetup.disabled = true;
-    return t("ファイルを保存し、バックアップと復旧キーを別々に保管したことを確認してください。");
+    return t("ファイルを保存し、バックアップファイルと復旧コードを別々に保管したことを確認してください。");
   },
   async saveInitialShare() {
-    if (!initialKit || initialSaved || !byId("setupSaved").checked) throw new UiError(t("バックアップと復旧キーを別々に保存してください"));
+    if (!initialKit || initialSaved || !byId("setupSaved").checked) throw new UiError(t("バックアップファイルと復旧コードを別々に保存してください"));
     await initialInstall(initialKit.backup, initialKit.recoveryKey);
     initialSaved = true;
     clearSetup();
@@ -261,8 +261,8 @@ const actions = {
   },
   async copyNewKey() {
     const input = byId("newKey");
-    try { await navigator.clipboard.writeText(input.value); return t("復旧キーをコピーしました。"); }
-    catch { input.select(); return t("復旧キーを手動でコピーしてください。"); }
+    try { await navigator.clipboard.writeText(input.value); return t("復旧コードをコピーしました。"); }
+    catch { input.select(); return t("復旧コードを手動でコピーしてください。"); }
   },
   async register() {
     if (registerFallback) {
@@ -345,12 +345,12 @@ const actions = {
   async recoverOwner() {
     const keyInput=byId("recoveryKey");
     const key=keyInput.value.trim().toLowerCase();
-    if(!recoveryInstall || !selectedBackup) throw new UiError(t("暗号化バックアップと復旧キーを指定してください。"));
+    if(!recoveryInstall || !selectedBackup) throw new UiError(t("バックアップファイルを選び、復旧コードを入力してください。"));
     try {
       await recoveryInstall(selectedBackup,key);
     } catch(error) {
       if(error.name==="NotAllowedError") throw new UiError(t("パスキー認証が完了しませんでした。もう一度試してください。"));
-      throw new UiError(t("復旧できませんでした。暗号化バックアップと対応する復旧キーを確認してください。"));
+      throw new UiError(t("復旧できませんでした。バックアップファイルと対応する復旧コードを確認してください。"));
     } finally {
       keyInput.value="";
       updateRecoveryButton();

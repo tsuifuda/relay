@@ -1,9 +1,9 @@
 // ASCII only so PDF byte offsets are identical to JavaScript string indexes.
 export function recoveryKeyLines(epoch, setId, key) {
   if (!Number.isSafeInteger(epoch) || epoch < 1 || !/^[a-f0-9]{16}$/.test(setId) ||
-      !/^[a-f0-9]{64}$/.test(key)) throw new Error("Invalid recovery key document");
-  return ["Passkey Vault Recovery Key", "Generation: " + epoch + "   Set ID: " + setId,
-    key, "Secret: store separately from the encrypted backup."];
+      !/^[a-f0-9]{64}$/.test(key)) throw new Error("Invalid recovery code document");
+  return ["Passkey Vault Recovery Code", "Generation: " + epoch + "   Set ID: " + setId,
+    key, "Secret: store separately from the encrypted backup file."];
 }
 export function recoveryKeyPdf(epoch, setId, key) {
   const lines = recoveryKeyLines(epoch, setId, key);

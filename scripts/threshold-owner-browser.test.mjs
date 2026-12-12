@@ -190,13 +190,13 @@ test("sharing management screens set up, revoke and promote a new browser using 
   // Wrong artifacts are rejected before any network call.
   const requestCount=requests.length;
   await fillFile(first,"activate-file",files[1]);
-  await first.press("activate","別の種類の資料です");
+  await first.press("activate","この画面で指定されたファイルを選んでください");
   assert.equal(await first.js("document.getElementById('notice').parentElement.id"),"activate-section");
   assert.equal(requests.length,requestCount);
   const relayAdmin=await openChrome(t,relayOrigin+"/manage","未設定",flags);
   await layout(relayAdmin,"relay-manager-phone",390,844);
   await fillFile(relayAdmin,"install-file",files[1]);
-  await relayAdmin.press("install","別の種類の資料です");
+  await relayAdmin.press("install","この画面で指定されたファイルを選んでください");
   await fillFile(relayAdmin,"install-file",files[2]);
   await relayAdmin.press("install","反映しました");
   assert.ok(relayDb.prepare("SELECT sealed_share FROM threshold_management").get()?.sealed_share);
@@ -267,7 +267,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
   const {recovery_device}=db.prepare("SELECT recovery_device FROM sharing_management WHERE slot=1").get();
   const next = await openChrome(t,origin+"/devices?recover=1","この端末を登録してください",flags);
   assert.equal(await next.js("document.title"),"Passkey Vault｜端末の復旧");
-  await register(next,"保存した暗号化バックアップと復旧キー");
+  await register(next,"保存したバックアップファイルと復旧コード");
   assert.equal(await next.js('document.getElementById("shareSection").hidden'),true);
   const setKey=(browser,value)=>browser.js('(() => { const key=document.getElementById("recoveryKey"); key.value='+
     JSON.stringify(value)+'; key.dispatchEvent(new Event("input")); })()');
@@ -279,7 +279,7 @@ test("sharing management screens set up, revoke and promote a new browser using 
   await setKey(next,key);
   const startAssertions=await next.count();
   await loadBackup({...files[1],epoch:2});
-  await next.wait("現在の世代のバックアップファイル");
+  await next.wait("最新のバックアップファイル");
   assert.equal(await next.js('document.getElementById("recoverOwner").disabled'),true);
   assert.equal(await next.count(),startAssertions);
   await loadBackup(files[1]);

@@ -19,6 +19,15 @@ test("both management pages and the device page have fully translated English ma
   assert.match(japanese,/<html lang="ja">/);
   assert.match(english,/<html lang="en">/);
   assert.match(english,/Share with this device/);
+  assert.match(english,/Save service setup file/);
+  assert.match(english,/Save this device’s verification file/);
+  assert.match(japanese,/サービスの初期設定ファイルを保存/);
+  assert.match(japanese,/この端末の確認ファイルを保存/);
+  assert.match(japanese, /<label>バックアップファイル /);
+  assert.match(japanese, /<label>復旧コード /);
+  assert.match(english, /<label>Encrypted backup file /);
+  assert.match(english, /<label>Recovery code /);
+  assert.doesNotMatch(japanese, /復旧資料|復旧キー|復旧鍵/);
   assert.doesNotMatch(english,/[ぁ-龯]/u);
   for(const role of ["relay","sharing"]){
     const peer="https://test.example.invalid/manage";

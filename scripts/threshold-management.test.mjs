@@ -83,7 +83,7 @@ test("separate Access administrators can initialize and recover a vault via mana
   const relayHtml=await relayPage.text();
   assert.match(relayHtml,/<title>Passkey Vault｜端末の登録承認<\/title>/);
   assert.match(relayHtml,/<p class="eyebrow">Passkey Vault<\/p><h1>端末の登録承認<\/h1>/);
-  assert.match(relayHtml,/端末登録用の設定を反映/);
+  assert.match(relayHtml,/サービスの初期設定ファイルを読み込む/);
   const sharingHtml=await(await page("sharing","/manage",sharingAdmin)).text();
   assert.ok(sharingHtml.includes(rOrigin+"/manage"));
   assert.match(sharingHtml,/<title>Passkey Vault｜保管庫の設定・復旧<\/title>/);
@@ -94,7 +94,7 @@ test("separate Access administrators can initialize and recover a vault via mana
   const script=await page("sharing","/manage.js",sharingAdmin);
   assert.equal(script.status,200);
   const source=await script.text();
-  assert.match(source,/別の種類の資料です/);
+  assert.match(source,/この画面で指定されたファイルを選んでください/);
   assert.doesNotThrow(()=>new Function(source));
   assert.equal((await s("manage/begin",sharingAdmin,{},"https://different.example")).status,403);
   assert.equal((await s("manage/begin",relayOnSharing,{})).status,403);

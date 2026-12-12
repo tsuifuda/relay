@@ -1,8 +1,8 @@
 import { englishUi, localizeMarkup } from "./ui-locales.mjs";
 import { uiTheme } from "./ui-theme.mjs";
 const errors={enrollment_unavailable:"申請が期限切れか、すでに処理されています。先に状態を更新してください。",recovery_not_reported:"復旧先端末からの申請をまだ受け取っていません。",storage_key_missing:"初回のホスティング設定が必要です。",already_started:"初期設定は開始済みです。",already_active:"この保管庫は設定済みです。",
- already_configured:"端末の登録承認は設定済みです。上書きできません。",invalid_configuration:"端末登録用の設定ファイルが正しくありません。",
- configuration_mismatch:"保管庫・世代・所有端末が一致しません。",revoke_owner_first:"まず紛失した所有端末のアクセスを停止してください。",
+ already_configured:"端末の登録承認は設定済みです。上書きできません。",invalid_configuration:"サービスの初期設定ファイルが正しくありません。",
+ configuration_mismatch:"保管庫、鍵のバージョン、または所有者の端末が一致しません。",revoke_owner_first:"まず紛失した所有端末のアクセスを停止してください。",
  unknown_recovery_device:"復旧先端末が登録されていません。",device_unavailable:"その端末はアクセス停止済みか未登録です。",not_ready:"今の状態ではこの操作はできません。"};
 const page=(title,role,peer)=>'<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title><link rel="stylesheet" href="/manage.css"><main data-role="'+role+'"><header class="hero"><p class="eyebrow">'+title.slice(0,title.indexOf('｜'))+'</p><h1>'+title.slice(title.indexOf('｜')+1)+'</h1><p>'+
 (role==="sharing"?"保管庫の初期設定と、登録済みの端末を失ったときの復旧を行います。日常のデータ共有は「この端末とデータの共有」で行います。":"新しい端末の登録を承認し、使わなくなった端末のアクセスを停止します。登録の承認だけでは、データは読めません。")+'</p></header>'+
@@ -13,15 +13,15 @@ const page=(title,role,peer)=>'<!doctype html><html lang="ja"><meta charset="utf
 '<p id="revoke-followup" class="inset" hidden>この端末からの閲覧と共有を止めるには、もう一方の画面でもアクセスを停止してください。'+
 (peer?' <a href="'+peer+'#devices-section">'+(role==="sharing"?"端末の登録承認でアクセスを停止":"保管庫の設定・復旧でアクセスを停止")+'</a>':role==="sharing"?" 端末の登録承認を担当する管理者に依頼してください。":"保管庫を管理する人に依頼してください。")+'</p>'+
 '<section id="begin-section" hidden><h2>保管庫を作る</h2><p>所有者本人が始める場合は空欄のまま進んでください。他の人が所有者の場合は、その人の認証サービスの利用者IDを指定します。</p><label>所有者の利用者ID（任意）<input id="owner-subject" autocomplete="off"></label> <button class="primary" id="begin">初期設定を開始</button></section>'+
-'<section id="activate-section" hidden><h2>保管庫の公開設定を反映</h2><p>本人確認済みの所有者から受け取った公開設定を選んでください。</p><label>保管庫の公開設定 <input type="file" id="activate-file" accept=".json,application/json"></label> <button class="primary" id="activate">公開設定を反映</button></section>'+
- '<section id="storage-section" hidden><h2>ホスティング時に一度だけ鍵を設定する</h2><p>導入担当者が、ここで生成した値をCloudflare Workerのシークレット <code>THRESHOLD_MANAGEMENT_KEY</code> に登録します。初期設定後に変更すると端末の登録承認に使う保管データを読み込めなくなります。復旧キーとは別です。</p><button class="primary" id="generate-key">設定用の鍵を生成してコピー</button> <input id="storage-key" hidden readonly autocomplete="off" aria-label="設定用の鍵"></section>'+
-'<section id="install-section" hidden><h2>端末の登録承認を有効にする</h2><p>端末登録用の設定を選んでください。暗号化バックアップや復旧キーはここで使いません。</p><label>端末登録用の設定 <input type="file" id="install-file" accept=".json,application/json"></label> <button class="primary" id="install">端末登録用の設定を反映</button></section>'+
-'<section id="approve-section" hidden><h2>端末登録を承認</h2><p>先に端末の本人を確認します。この操作では既存データの閲覧権限は渡りません。</p><label>端末の公開登録情報 <input type="file" id="approve-file" accept=".json,application/json"></label> <button class="primary" id="approve">端末登録を承認</button></section>'+
+'<section id="activate-section" hidden><h2>保管庫の設定ファイルを読み込む</h2><p>本人確認済みの所有者から受け取った保管庫の設定ファイルを選んでください。</p><label>保管庫の設定ファイル <input type="file" id="activate-file" accept=".json,application/json"></label> <button class="primary" id="activate">設定ファイルを読み込む</button></section>'+
+ '<section id="storage-section" hidden><h2>はじめに一度だけ鍵を設定する</h2><p>導入担当者が、ここで生成した値をCloudflare Workerのシークレット <code>THRESHOLD_MANAGEMENT_KEY</code> に登録します。初期設定後に変更すると端末の登録承認に使う保管データを読み込めなくなります。復旧コードとは別です。</p><button class="primary" id="generate-key">設定用の鍵を生成してコピー</button> <input id="storage-key" hidden readonly autocomplete="off" aria-label="設定用の鍵"></section>'+
+'<section id="install-section" hidden><h2>端末の登録承認を有効にする</h2><p>保管庫を作ったときに保存した「サービスの初期設定ファイル」を選んでください。読み込むのは最初の一度だけです。</p><label>サービスの初期設定ファイル <input type="file" id="install-file" accept=".json,application/json"></label> <button class="primary" id="install">サービスの初期設定ファイルを読み込む</button></section>'+
+'<section id="approve-section" hidden><h2>端末登録を承認</h2><p>登録する人と端末を確認し、その端末から受け取った確認ファイルを選んでください。承認しただけでは、既存のデータは読めません。</p><label>この端末の確認ファイル <input type="file" id="approve-file" accept=".json,application/json"></label> <button class="primary" id="approve">端末登録を承認</button></section>'+
  '<section id="enrollment-section" hidden><h2>承認待ちの申請</h2><p>表示名は目印です。手元の端末、または本人に確認した端末の照合コードと一致する場合に承認してください。この承認だけでは既存のデータを読めません。</p><p id="no-enrollments">承認待ちの端末はありません。</p><ul class="device-list" id="enrollment-list"></ul></section>'+
-'<section id="reserve-section" hidden><h2>端末をすべて失ったときの復旧</h2><p>失くした端末のアクセスは「端末の登録承認」と、この画面の両方で停止します。復旧キーは管理者に渡しません。</p><button class="primary" id="reserve">新しい端末での復旧を許可</button></section>'+
+'<section id="reserve-section" hidden><h2>端末をすべて失ったときの復旧</h2><p>失くした端末のアクセスは「端末の登録承認」と、この画面の両方で停止します。復旧コードは管理者に渡しません。</p><button class="primary" id="reserve">新しい端末での復旧を許可</button></section>'+
 '<section id="promote-section" hidden><h2>復旧先へ切り替える</h2><p>所有者に<a href="/devices?recover=1">端末の復旧画面</a>を案内し、端末での復旧後、ここに申請が表示されます。本人と端末を確認してから承認してください。</p><p id="recovery-request"></p><button class="primary" id="promote">この復旧先を承認</button></section>'+
 '<section id="devices-section" hidden><h2>端末一覧</h2><ul class="device-list" id="device-list"></ul></section>'+
-'<details id="vault-details" class="technical-details" hidden><summary>詳細情報</summary><dl class="identifier-list"><div><dt>保管庫ID</dt><dd><code id="vault-id"></code><button type="button" id="copy-vault-id">コピー</button></dd></div><div><dt>鍵の世代</dt><dd id="vault-epoch"></dd></div></dl><p id="vault-copy-status" role="status"></p></details>'+
+'<details id="vault-details" class="technical-details" hidden><summary>詳細情報</summary><dl class="identifier-list"><div><dt>保管庫ID</dt><dd><code id="vault-id"></code><button type="button" id="copy-vault-id">コピー</button></dd></div><div><dt>鍵のバージョン</dt><dd id="vault-epoch"></dd></div></dl><p id="vault-copy-status" role="status"></p></details>'+
 '</main><script defer src="/manage.js"></script></html>';
 // Keep browser code out of the Worker bundler. It executes in a different realm.
 const browserAdmin = String.raw`(function browserAdmin(messages,english){
@@ -165,7 +165,7 @@ const browserAdmin = String.raw`(function browserAdmin(messages,english){
     let p;try{p=JSON.parse(await file.text());}catch{throw new UiError(t("JSONファイルを読み込めませんでした。"));}
     if(!exact(p,allowedFiles[id]) || (id==="activate" &&
       !exact(p.reference,["vaultId","epoch","publicKey","publicShare","relayPublic"]))) {
-      throw new UiError(t("別の種類の資料です。暗号化バックアップや復旧キーは送信しません。"));
+      throw new UiError(t("この画面で指定されたファイルを選んでください。バックアップファイルや復旧コードは送信しません。"));
     }
     await request(id,p);input.value="";await refresh();return t("反映しました。");
   },el(id));

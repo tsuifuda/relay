@@ -78,17 +78,17 @@ async function perform(action, body) {
       document.getElementById("copyKey").onclick = async () => {
         try {
           await navigator.clipboard.writeText(document.getElementById("issuedKey").value);
-          status.textContent = "復旧キーをコピーしました";
+          status.textContent = "復旧コードをコピーしました";
         } catch {
           document.getElementById("issuedKey").select();
-          status.textContent = "表示された復旧キーを手動でコピーしてください";
+          status.textContent = "表示された復旧コードを手動でコピーしてください";
         }
       };
     } else if (action === "restore") {
       const file = document.getElementById("restoreFile").files[0];
       const input = document.getElementById("restoreKey");
       if (!file || file.size > 2048 || !/^[a-fA-F0-9]{64}$/.test(input.value.trim())) {
-        throw Error("バックアップファイルと復旧鍵を指定してください");
+        throw Error("バックアップファイルと復旧コードを指定してください");
       }
       const backup = JSON.parse(await file.text());
       await post("restore", { ...body, backup, recoveryKey: input.value.trim().toLowerCase() });
@@ -98,7 +98,7 @@ async function perform(action, body) {
       if (action === "rotate") clearKit();
     }
     await refresh();
-    status.textContent = ({ approve: "承認しました", revoke: "失効しました", rotate: "鍵を更新しました", list: "申請を更新しました", backup: "復旧資料を取得しました", restore: "新しい端末を復旧しました" })[action];
+    status.textContent = ({ approve: "承認しました", revoke: "失効しました", rotate: "鍵を更新しました", list: "申請を更新しました", backup: "バックアップファイルと復旧コードを用意しました", restore: "新しい端末を復旧しました" })[action];
   } catch (e) { status.textContent = e.message; }
   finally { busy = false; }
 }
